@@ -32,3 +32,18 @@ install(CODE [[
     unset(ENV{CMAKE_INSTALL_ALWAYS})
   endif()
 ]])
+
+# install(PROGRAMS) copies the published ELF but does not implement --strip.
+# Use the configured target strip tool only when requested at install time.
+string(CONFIGURE [[
+  if(CMAKE_INSTALL_DO_STRIP)
+    set(_s10_installed "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/lib/@PROJECT_NAME@/rl_deploy")
+    if(NOT IS_SYMLINK "${_s10_installed}")
+      execute_process(COMMAND "@CMAKE_STRIP@" "${_s10_installed}" RESULT_VARIABLE _s10_strip_status)
+      if(NOT _s10_strip_status STREQUAL "0")
+        message(FATAL_ERROR "Could not strip ${_s10_installed} (${_s10_strip_status})")
+      endif()
+    endif()
+  endif()
+]] _s10_strip_install @ONLY)
+install(CODE "${_s10_strip_install}")
