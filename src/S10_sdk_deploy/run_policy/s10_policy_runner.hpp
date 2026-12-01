@@ -15,6 +15,7 @@
 #include "policy_runner_base.hpp"
 #include "s10_joint_order.hpp"
 #include "s10_policy_gains.h"
+#include <algorithm>
 #include <unordered_map>
 #include <ctime>
 #include <cmath>
@@ -37,8 +38,6 @@ private:
     float current_time;
     bool is_fallen = true;
 
-    VecXf joint_pos_rl = VecXf(action_dim);// in rl squenece
-    VecXf joint_vel_rl = VecXf(action_dim);
     
     const std::string policy_path_;
 
@@ -152,7 +151,14 @@ public:
         motor_v_eigen.setZero(motor_num);
     }
 
-    VecXf Onnx_infer(VecXf current_observation){
+    VecXf Onnx_infer(VecXf current_observation) {
+        VecXf result(action_dim);
+        InferInto(current_observation, result);
+        return result;
+    }
+
+private:
+    void InferInto(VecXf& current_observation, VecXf& result) {
         
         Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
             memory_info,
@@ -173,33 +179,31 @@ public:
             1
         );
 
-        float* action_data = output.GetTensorMutableData<float>();
-        Eigen::Map<Eigen::VectorXf> action_map(action_data, action_dim);
-        return VecXf(action_map);  // 返回一个Eigen向量的副本
+        std::copy_n(output.GetTensorMutableData<float>(), action_dim, result.data());
     }
 
+public:
     RobotAction getRobotAction(const RobotBasicState &ro, const UserCommand &uc) {
 
         Vec3f base_omgea = ro.base_omega * omega_scale_;
         Vec3f projected_gravity = ro.base_rot_mat.inverse() * gravity_direction;
         Vec3f command = Vec3f(uc.forward_vel_scale * 1.5, uc.side_vel_scale * 0.5, uc.turnning_vel_scale * 0.6);
 
-        for (int i = 0; i < action_dim; ++i){
+        // The model takes three triples followed by joint position, velocity and previous action.
+        float* obs = current_observation_.data();
+        std::copy_n(base_omgea.data(), 3, obs);
+        std::copy_n(projected_gravity.data(), 3, obs + 3);
+        std::copy_n(command.data(), 3, obs + 6);
+        float* positions = obs + 9;
+        float* velocities = positions + action_dim;
+        for (int i = 0; i < action_dim; ++i) {
             const auto slot = s10_joint_order::robot_index_for_policy_slot[i];
-            joint_pos_rl(i) = ro.joint_pos(slot);
-            joint_vel_rl(i) = ro.joint_vel(slot) * dof_vel_scale_;
+            const float position = i < 12 ? ro.joint_pos(slot) : 0.0f;
+            positions[i] = position - dof_default_eigen_policy(i);
+            velocities[i] = ro.joint_vel(slot) * dof_vel_scale_;
         }
-        joint_pos_rl.segment(12, 4).setZero();
-
-        joint_pos_rl -= dof_default_eigen_policy;
-        current_observation_<<base_omgea, 
-                              projected_gravity, 
-                              command, 
-                              joint_pos_rl, 
-                              joint_vel_rl, 
-                              last_action_eigen;
-
-        current_action_eigen = Onnx_infer(current_observation_);
+        std::copy_n(last_action_eigen.data(), action_dim, velocities + action_dim);
+        InferInto(current_observation_, current_action_eigen);
         last_action_eigen = current_action_eigen;
 
         if (run_cnt_ < 150){
