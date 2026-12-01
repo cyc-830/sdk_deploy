@@ -55,11 +55,21 @@ endif()
 
 include(cmake/DrddsNativeGenerators.cmake)
 include(cmake/DrddsSourceScheduling.cmake)
+if(_drdds_generator_dir AND _s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja"
+   AND NOT AMENT_CMAKE_SYMLINK_INSTALL)
+  set(_drdds_binding_hook "${CMAKE_CURRENT_BINARY_DIR}/drdds_binding_rule/install-bindings.cmake")
+  install(CODE "include(\"${_drdds_binding_hook}\")\nif(_drdds_install_complete)\n  return()\nendif()")
+endif()
 rosidl_generate_interfaces(${PROJECT_NAME}
   ${MSG_FILES}
   ${SRV_FILES}
   DEPENDENCIES geometry_msgs std_msgs sensor_msgs
 )
+if(_drdds_binding_hook)
+  get_property(_drdds_interpreter DIRECTORY PROPERTY DRDDS_INSTALL_INTERPRETER)
+  get_property(_drdds_site DIRECTORY PROPERTY DRDDS_INSTALL_SITE)
+  configure_file(cmake/DrddsInstallBindings.cmake.in "${_drdds_binding_hook}" @ONLY)
+endif()
 # ament stages the generated Python package before it runs setuptools.
 # Both the copied and symlinked variants must see the complete module tree.
 if(TARGET ${PROJECT_NAME}__py)

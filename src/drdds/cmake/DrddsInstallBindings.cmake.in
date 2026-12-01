@@ -1,0 +1,13 @@
+# A directly invoked default install owns its manifest. Nested installs and
+# explicit install options continue in CMake's current installation context.
+set(_drdds_install_complete FALSE)
+if(NOT _drdds_supervised AND NOT "@_drdds_interpreter@" STREQUAL "")
+  execute_process(COMMAND /bin/bash "@CMAKE_CURRENT_SOURCE_DIR@/cmake/supervise-binding-install.bash"
+    "@CMAKE_COMMAND@" "@CMAKE_CURRENT_BINARY_DIR@" "@_drdds_interpreter@" "@_drdds_site@"
+    RESULT_VARIABLE _drdds_install_status)
+  if(_drdds_install_status STREQUAL "0")
+    set(_drdds_install_complete TRUE)
+  elseif(NOT _drdds_install_status STREQUAL "125")
+    message(FATAL_ERROR "drdds binding installation failed (${_drdds_install_status})")
+  endif()
+endif()
