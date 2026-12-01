@@ -60,11 +60,16 @@ if(_drdds_generator_dir AND _s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja"
   set(_drdds_binding_hook "${CMAKE_CURRENT_BINARY_DIR}/drdds_binding_rule/install-bindings.cmake")
   install(CODE "include(\"${_drdds_binding_hook}\")\nif(_drdds_install_complete)\n  return()\nendif()")
 endif()
+include(cmake/DrddsIdlPaths.cmake)
+drdds_prepare_idl_paths(_drdds_restore_normalizer)
 rosidl_generate_interfaces(${PROJECT_NAME}
   ${MSG_FILES}
   ${SRV_FILES}
   DEPENDENCIES geometry_msgs std_msgs sensor_msgs
 )
+if(_drdds_restore_normalizer)
+  include("${_drdds_restore_normalizer}")
+endif()
 if(_drdds_binding_hook)
   get_property(_drdds_interpreter DIRECTORY PROPERTY DRDDS_INSTALL_INTERPRETER)
   get_property(_drdds_site DIRECTORY PROPERTY DRDDS_INSTALL_SITE)
