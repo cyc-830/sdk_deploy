@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -eo pipefail
+prefix=$1
+ros=$2
+jq=$3
+shift 4  # The fourth argument makes tool/template content part of Ninja's recipe.
+allow_c=false
+if [[ ${1:-} == --jazzy-c-source ]]; then allow_c=true; shift; fi
+if [[ $# -lt 4 || $2 != */lib/rosidl_*/* || $3 != --generator-arguments-file ]]; then exec "$@"; fi
+case "${1##*/}" in python|python3|python3.[0-9]*) ;; *) exec "$@";; esac
+gen=${2##*/}
+if [[ ${2%/*} != */"$gen" || $(realpath -m -- "$2") != "$ros/lib/$gen/$gen" ]]; then exec "$@"; fi
+case "$gen" in
+  rosidl_generator_c)
+    if [[ $allow_c != true || $# != 4 ]]; then exec "$@"; fi
+    ;;
+  rosidl_typesupport_c|rosidl_typesupport_cpp)
+    if [[ $# -lt 6 || $5 != --typesupports ]]; then exec "$@"; fi
+    for backend in "${@:6}"; do [[ $backend =~ ^[[:alnum:]_]+$ ]] || exec "$@"; done
+    ;;
+  rosidl_generator_py)
+    if [[ $# != 6 || $5 != --typesupport-impls ]]; then exec "$@"; fi
+    ;;
+  rosidl_generator_type_description|rosidl_generator_cpp|rosidl_typesupport_fastrtps_c|rosidl_typesupport_fastrtps_cpp|rosidl_typesupport_introspection_c|rosidl_typesupport_introspection_cpp)
+    if [[ $# != 4 ]]; then exec "$@"; fi
+    ;;
+  *) exec "$@";;
+esac
+alt=${gen/rosidl_/rosidlcpp_}
+file=$4
+shift 4
+if [[ ${1:-} == --typesupports ]]; then
+  shift
+  backends=$(IFS=';'; printf '%s' "$*")
+  set -- --typesupport-impls "$backends"
+fi
+args=$file.rosidlcpp.json
+tmp=$(mktemp "$args.XXXXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+"$jq" --arg tpl "$prefix/share/$alt/resource" 'if has("template_dir") then .template_dir=$tpl else . end' "$file" > "$tmp"
+mv -f -- "$tmp" "$args"
+trap - EXIT
+export LD_LIBRARY_PATH="$prefix/lib:$ros/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$prefix/lib/$alt/$alt" --generator-arguments-file "$args" "$@"

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Allocate make jobs among isolated cores without changing kernel configuration.
+set -eu
+slots=$1
+mode=$2
+shift 2
+if [[ $mode == generator ]]; then
+  generator=false
+  # ROSIDL and setuptools metadata compete for the same isolated cores.
+  for arg in "$@"; do
+    case "$arg" in */lib/rosidl_*/rosidl_*|egg_info) generator=true; break ;; esac
+  done
+  if [[ $generator != true ]]; then exec "$@"; fi
+fi
+while read -r key value; do
+  if [[ $key == Cpus_allowed_list: ]]; then
+    if [[ $value != 4-7 ]]; then exec "$@"; fi
+    break
+  fi
+done < /proc/self/status
+for slot in 0 1 2 3 4 5 6 7; do
+  exec {fd}>"$slots/slot-$slot"
+  if flock -n "$fd"; then
+    exec taskset -c "$((4 + (slot+1) % 4))" "$@"
+  fi
+  exec {fd}>&-
+done
+exec "$@"

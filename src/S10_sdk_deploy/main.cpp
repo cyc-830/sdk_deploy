@@ -1,3 +1,9 @@
+#include "s10_observation.hpp"
+
+extern template void interface::ReadS10Observation<interface::RobotInterface>(
+    const std::shared_ptr<interface::RobotInterface>&, types::RobotBasicState&);
+
+#include <rclcpp/utilities.hpp>
 #include "quadruped_wheel/qw_state_machine.hpp"
 
 #ifdef USE_SIMULATION

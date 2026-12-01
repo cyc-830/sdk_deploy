@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.10)
 
-project(s10_sdk_deploy)
+project(s10_sdk_deploy LANGUAGES CXX)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 17)
@@ -17,8 +17,11 @@ add_compile_options(-fPIC)
 # 配置选项
 set(BUILD_PLATFORM "x86" CACHE STRING "Target platform (x86 or arm)")
 
+# The isolated-core launcher is shared by both packages in a complete SDK checkout.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/S10IsolatedCores.cmake" OPTIONAL)
+
+
 if(BUILD_PLATFORM STREQUAL "arm")
-  set(CMAKE_C_COMPILER "aarch64-linux-gnu-gcc")
   set(CMAKE_CXX_COMPILER "aarch64-linux-gnu-g++") 
 endif()
 
@@ -59,18 +62,25 @@ set(CMAKE_INSTALL_RPATH
 
 file(GLOB_RECURSE STATE_MACHINE_SRC "state_machine/*.c*")
 
-add_executable(rl_deploy main.cpp ${STATE_MACHINE_SRC})
+add_executable(s10_policy_template
+  main.cpp
+  interface/robot/hardware/s10_hardware.cpp
+  interface/robot/hardware/s10_sensors.cpp
+  interface/dds_command.cpp
+  ${STATE_MACHINE_SRC}
+  run_policy/s10_policy_gains.cpp
+)
 
 add_library(onnxruntime SHARED IMPORTED)
 set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION "${THIRD_PARTY}/onnxruntime//${BUILD_PLATFORM}/lib/libonnxruntime.so")
 
-ament_target_dependencies(rl_deploy
+ament_target_dependencies(s10_policy_template
   rclcpp
   std_msgs
   drdds
 )
 if(BUILD_PLATFORM STREQUAL "arm")
-  target_link_libraries(rl_deploy
+  target_link_libraries(s10_policy_template
     interface
     onnxruntime
     -lpthread
@@ -80,7 +90,7 @@ if(BUILD_PLATFORM STREQUAL "arm")
     -lstdc++
   )
 else()
-  target_link_libraries(rl_deploy
+  target_link_libraries(s10_policy_template
     interface
     onnxruntime
     -lpthread
@@ -92,8 +102,17 @@ else()
 endif()
 
 
-install(TARGETS rl_deploy
-  DESTINATION lib/${PROJECT_NAME}
-)
+# Group similarly named input sections in the ARM executable. This reduces
+# the compressed deployment size while retaining every input section.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18 AND BUILD_PLATFORM STREQUAL "arm"
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  include(CheckLinkerFlag)
+  check_linker_flag(CXX "LINKER:--sort-section=name" S10_LD_CAN_SORT_BY_NAME)
+  if(S10_LD_CAN_SORT_BY_NAME)
+    target_link_options(s10_policy_template PRIVATE "LINKER:--sort-section=name")
+  endif()
+endif()
+
+include(cmake/PolicyImage.cmake)
 
 ament_package()

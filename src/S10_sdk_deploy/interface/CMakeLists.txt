@@ -19,6 +19,10 @@ include_directories(${GAMEPAD_SDK_PATH}/include)
 file(GLOB_RECURSE GAMEPAD_SDK_SRC "${GAMEPAD_SDK_PATH}/src/*.cpp")
 
 add_library(interface STATIC ${USER_COMMAND_SRC} ${GAMEPAD_SDK_SRC})
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18 AND BUILD_PLATFORM STREQUAL "arm")
+  set_target_properties(interface PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+  set_source_files_properties(${GAMEPAD_SDK_SRC} PROPERTIES UNITY_GROUP gamepad)
+endif()
 target_link_libraries(interface PUBLIC -lpthread -lm -lrt -ldl -lstdc++)
 
 

@@ -10,7 +10,10 @@
  */
 #pragma once
 
-#include "common_types.h"
+#include <Eigen/Core>
+#include <cstdlib>
+#include <iostream>
+#include <string>
 #include "custom_types.h"
 
 using namespace types;
@@ -24,7 +27,7 @@ public:
         if(robot_name==RobotName::S10) GenerateS10Parameters();
         else{
             std::cerr << "Not Deafult Robot" << std::endl;
-            exit(0);
+            std::exit(0);
         }
     }
     ~ControlParameters(){}
@@ -43,22 +46,22 @@ public:
     /**
      * @brief one leg joint PD gain
      */
-    Vec3f swing_leg_kp_, swing_leg_kd_;
+    Eigen::Vector3f swing_leg_kp_, swing_leg_kd_;
 
     /**
      * @brief joint position limitation
      */
-    Vec3f fl_joint_lower_, fl_joint_upper_;
+    Eigen::Vector3f fl_joint_lower_, fl_joint_upper_;
 
     /**
      * @brief joint velocity limitation
      */
-    Vec3f joint_vel_limit_;
+    Eigen::Vector3f joint_vel_limit_;
 
     /**
      * @brief joint torque limitation
      */
-    Vec3f torque_limit_;
+    Eigen::Vector3f torque_limit_;
     
     /**
      * @brief stand up duration
@@ -84,6 +87,6 @@ public:
      * @brief policy path
      */
     std::string common_policy_path_;
-    Vec3f common_policy_p_gain_, common_policy_d_gain_;
+    Eigen::Vector3f common_policy_p_gain_, common_policy_d_gain_;
 };
 

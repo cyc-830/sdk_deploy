@@ -14,6 +14,10 @@
 
 #include "common_types.h"
 #include "robot_interface.h"
+#include "basic_function.hpp"
+#include <rclcpp/executors.hpp>
+#include <rclcpp/node.hpp>
+#include "s10_shared_registration.hpp"
 #include "dds_types.h"
 
 #include "drdds/msg/joints_data.hpp"
@@ -29,8 +33,9 @@ struct JointConfig {
 };
 
 
-class DdsInterface : public RobotInterface{
+class DdsInterface : public interface::RobotInterface{
 protected:
+    void SubscribeSensors();
     double ri_ts_, imu_ts_;
     Vec3f omega_body_, rpy_, acc_;
     VecXf joint_pos_, joint_vel_, joint_tau_;
@@ -122,16 +127,13 @@ public:
 
         driver_status_.resize(dof_num_);
         joint_data_id_.resize(dof_num_);
-        battery_data_.resize(BATTERY_DATA_SIZE);
+        battery_data_.resize(interface::BATTERY_DATA_SIZE);
 
         joint_cmd_pub_ = node_->create_publisher<drdds::msg::JointsDataCmd>("/JOINTS_CMD", 10);
-        joint_data_sub_ = node_->create_subscription<drdds::msg::JointsData>("/JOINTS_DATA", 10,
+        joint_data_sub_ = s10_registration::Subscribe<drdds::msg::JointsData>(*node_, "/JOINTS_DATA", 10,
                                     std::bind(&DdsInterface::Handler, this,std::placeholders::_1));
-        imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>("/IMU_DATA", 10,
-                                    std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
-        health_data_sub_ = node_->create_subscription<drdds::msg::BatteryData>("/BATTERY_DATA", 10,
-                                    std::bind(&DdsInterface::HandlerHealth, this, std::placeholders::_1));
-        
+        SubscribeSensors();
+
         sleep(1);
 
         control_word[0] = kIndexDisable;

@@ -12,6 +12,8 @@
 #pragma once
 
 #include "state_base.h"
+#include "s10_interfaces.h"
+#include <rclcpp/utilities.hpp>
 #include "safe_controller.hpp"
 
 class TimeTool {
@@ -108,7 +110,7 @@ public:
 
     virtual void Run() {
         run_thread_ = std::thread(&StateMachineBase::RunThread, this);
-        rclcpp::spin(ri_ptr_->get_node());
+        interface::SpinRobotNode(ri_ptr_->get_node());
 
         if (run_thread_.joinable()) 
             run_thread_.join();
