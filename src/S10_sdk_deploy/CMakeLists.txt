@@ -77,6 +77,12 @@ add_executable(s10_policy_template
   run_policy/s10_policy_gains.cpp
 )
 
+option(S10_LIBSTDCXX_VARIANT_SWITCH "Use the GCC 13.3 switch for the 20 Jazzy callback forms" OFF)
+if(S10_LIBSTDCXX_VARIANT_SWITCH)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/s10-toolchain/S10VariantDispatch.cmake")
+  s10_use_variant_switch(s10_policy_template)
+endif()
+
 if(_s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
    AND NOT DEFINED CMAKE_UNITY_BUILD)
   # Both files use the Eigen control types. Their sources stay independent.
