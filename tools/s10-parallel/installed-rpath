@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+from=$1
+to=$2
+shift 2
+args=("$@")
+for i in "${!args[@]}"; do
+  case ${args[i]} in
+    -Wl,-rpath,*) key=-Wl,-rpath,;;
+    -Wl,-rpath=*) key=-Wl,-rpath=;;
+    *) continue;;
+  esac
+  original=${args[i]#"$key"}
+  list=:$original:
+  needle=:$from:
+  replacement=:$to:
+  list=${list//"$needle"/"$replacement"}
+  list=${list#:}
+  args[i]=$key${list%:}
+done
+exec "${args[@]}"

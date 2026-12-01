@@ -12,7 +12,16 @@ fi
 export CMAKE_GENERATOR=Ninja MAKEFLAGS=-j4 CMAKE_BUILD_PARALLEL_LEVEL=4 CCACHE_DISABLE=1
 mkdir -p -- "$out"
 out=$(cd -- "$out" && pwd -P)
+s10_entry=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+unset S10_OVERLAP_ACTIVE S10_DRDDS_BUILD_PACKAGE S10_PARENT_BIG4_MASK
 cd -- "$repo"
+repo=$PWD
+# Select a jobserver-capable Ninja explicitly. Cache its real path for standalone cmake --build.
+if [[ -n ${S10_OVERLAP_NINJA:-} ]]; then
+    source "$s10_entry/s10-parallel/setup.bash"
+    s10_select_ninja "$@"
+    set -- "$@" "-DCMAKE_MAKE_PROGRAM=$out/.s10-ninja/ninja"
+fi
 cmd=(taskset -c 4,5,6,7 colcon --log-base "$out/log" build --executor sequential
      --base-paths src/drdds src/S10_sdk_deploy --packages-up-to s10_sdk_deploy
      --build-base "$out/build" --install-base "$out/install" --event-handlers desktop_notification-

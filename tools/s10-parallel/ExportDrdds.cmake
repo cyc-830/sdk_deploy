@@ -1,0 +1,18 @@
+if(NOT PROJECT_NAME STREQUAL "drdds")
+  return()
+endif()
+function(s10_export_build_package)
+  set(config "${CMAKE_CURRENT_BINARY_DIR}/s10-build-package")
+  file(MAKE_DIRECTORY "${config}")
+  if(NOT _AMENT_CMAKE_EXPORT_TARGETS)
+    message(FATAL_ERROR "No export sets from the current drdds package")
+  endif()
+  foreach(group IN LISTS _AMENT_CMAKE_EXPORT_TARGETS)
+    export(EXPORT "${group}" NAMESPACE "${_AMENT_CMAKE_EXPORT_TARGETS_NAMESPACE}" FILE "${config}/${group}Export.cmake")
+  endforeach()
+  configure_file("${CMAKE_CURRENT_BINARY_DIR}/ament_cmake_core/drddsConfig-version.cmake" "${config}/drddsConfig-version.cmake" COPYONLY)
+  file(WRITE "${config}/drddsConfig.cmake"
+    "include(\"\${CMAKE_CURRENT_LIST_DIR}/../ament_cmake_export_dependencies/ament_cmake_export_dependencies-extras.cmake\")\n"
+    "include(\"\${CMAKE_CURRENT_LIST_DIR}/../ament_cmake_export_targets/ament_cmake_export_targets-extras.cmake\")\n")
+endfunction()
+cmake_language(DEFER CALL s10_export_build_package)

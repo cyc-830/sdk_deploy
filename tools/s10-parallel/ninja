@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -eo pipefail
+state=$(dirname -- "$0")
+real=$state/ninja-real
+if [[ ${S10_OVERLAP_ACTIVE:-} == 1 && $PWD == "$S10_BUILD_OUTPUT/build/drdds" && -d s10-build-package ]]; then
+    case "$*" in ""|"-j 4"|"-j4")
+        exec bash "$S10_BUILD_SOURCE/tools/s10-parallel/build.bash" "$real";;
+    esac
+fi
+exec "$real" "$@"

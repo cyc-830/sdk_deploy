@@ -29,7 +29,13 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
+if(DEFINED ENV{S10_DRDDS_BUILD_PACKAGE})
+  set(drdds_DIR "$ENV{S10_DRDDS_BUILD_PACKAGE}" CACHE PATH "Local drdds build package" FORCE)
+endif()
 find_package(drdds REQUIRED)
+if(EXISTS "${drdds_DIR}/../CMakeCache.txt" AND drdds_DIR MATCHES "/s10-build-package$")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../tools/s10-parallel/InstalledRpath.cmake")
+endif()
 
 set(THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
