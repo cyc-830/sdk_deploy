@@ -23,6 +23,18 @@ endif()
 if(NOT _s10_isolated STREQUAL "4-7" OR (NOT _s10_mask MATCHES "[ \t]4-7$" AND NOT _s10_nested_slot))
   return()
 endif()
+# This setting only changes the compiler process on a native GNU build.
+if(S10_CC1PLUS_JEMALLOC AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_CROSSCOMPILING)
+  get_filename_component(_s10_allocator "${S10_CC1PLUS_JEMALLOC}" REALPATH)
+  set(_s10_wrapper "${CMAKE_CURRENT_LIST_DIR}/s10-cc1plus-allocator")
+  if(NOT EXISTS "${_s10_allocator}" OR IS_DIRECTORY "${_s10_allocator}" OR
+     _s10_allocator MATCHES "[,: \t]" OR _s10_wrapper MATCHES ",")
+    message(FATAL_ERROR "S10_CC1PLUS_JEMALLOC requires a loadable library path without commas, colons, or whitespace")
+  endif()
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-wrapper>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${_s10_wrapper},${_s10_allocator}>")
+endif()
+
 find_program(_s10_taskset taskset)
 find_program(_s10_flock flock)
 if(NOT _s10_taskset OR NOT _s10_flock)

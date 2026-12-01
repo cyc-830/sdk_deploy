@@ -1,0 +1,9 @@
+#!/bin/sh
+# GCC invokes the wrapper for each subprogram. Keep the assembler and linker
+# on their normal runtime, and scope the optional allocator to the C++ frontend.
+allocator=$1
+shift
+case "${1##*/}" in
+    cc1plus) export LD_PRELOAD="$allocator${LD_PRELOAD:+:$LD_PRELOAD}" ;;
+esac
+exec "$@"
