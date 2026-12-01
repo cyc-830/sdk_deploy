@@ -36,6 +36,10 @@ mapfile -d '' -t args < "$out/.s10-ninja/cmake-args"
 configure() (
     export S10_DRDDS_BUILD_PACKAGE=$PWD/s10-build-package S10_PARENT_BIG4_MASK=4-7
     export MAKEFLAGS=-j1 CMAKE_BUILD_PARALLEL_LEVEL=1
+    # ament records installed parent prefixes when the consumer is configured.
+    mkdir -p -- "$out/install/drdds"
+    export AMENT_PREFIX_PATH="$out/install/drdds${AMENT_PREFIX_PATH:+:$AMENT_PREFIX_PATH}"
+    export CMAKE_PREFIX_PATH="$out/install/drdds${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
     "$src/cmake/s10-build-cpu" "$PWD/.s10-cpu-slots" compile \
         colcon --log-base "$state/colcon" build --executor sequential \
         --base-paths "$src/src/S10_sdk_deploy" --packages-select s10_sdk_deploy \
