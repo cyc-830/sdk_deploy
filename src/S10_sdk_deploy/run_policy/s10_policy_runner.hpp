@@ -13,6 +13,7 @@
 #define PI 3.14159265358979323846
 
 #include "policy_runner_base.hpp"
+#include "s10_joint_order.hpp"
 #include "s10_policy_gains.h"
 #include <unordered_map>
 #include <ctime>
@@ -48,22 +49,6 @@ private:
           tmp_action_eigen;
 
     RobotAction robot_action;
-    std::vector<std::string> robot_order = {
-        "fl_hipx_joint", "fl_hipy_joint", "fl_knee_joint", "fl_wheel_joint",
-        "fr_hipx_joint", "fr_hipy_joint", "fr_knee_joint", "fr_wheel_joint",
-        "hl_hipx_joint", "hl_hipy_joint", "hl_knee_joint", "hl_wheel_joint",
-        "hr_hipx_joint", "hr_hipy_joint", "hr_knee_joint", "hr_wheel_joint"};
-
-
-    std::vector<std::string> policy_order = {
-        "fl_hipx_joint", "fl_hipy_joint", "fl_knee_joint",
-        "fr_hipx_joint", "fr_hipy_joint", "fr_knee_joint",
-        "hl_hipx_joint", "hl_hipy_joint", "hl_knee_joint",
-        "hr_hipx_joint", "hr_hipy_joint", "hr_knee_joint",
-        "fl_wheel_joint", "fr_wheel_joint", "hl_wheel_joint", "hr_wheel_joint",
-    };
-
-
     std::vector<float> action_scale_robot = {0.125, 0.25, 0.25, 5,
                                              0.125, 0.25, 0.25, 5,
                                              0.125, 0.25, 0.25, 5,
@@ -74,7 +59,6 @@ private:
     Ort::Session session_{nullptr};
     
     Ort::Env env_;
-    std::vector<int> robot2policy_idx, policy2robot_idx;
 
     const char* input_names_[1] = {"obs"}; // must keep the same as model export
     const char* output_names_[1] = {"actions"};
@@ -117,13 +101,6 @@ public:
         kp_ = Eigen::Map<const Vec4f>(kS10PolicyGains.kp.data()).replicate(4, 1);
         kd_ = Eigen::Map<const Vec4f>(kS10PolicyGains.kd.data()).replicate(4, 1);
         
-        robot2policy_idx = generate_permutation(robot_order, policy_order);
-        policy2robot_idx = generate_permutation(policy_order, robot_order);
-        // for (int i = 0; i < action_dim; ++i){
-        //     std::cout << "robot2policy_idx[" << i << "]: " << robot2policy_idx[i] << std::endl;
-        //     std::cout << "policy2robot_idx[" << i << "]: " << policy2robot_idx[i] << std::endl;
-        // }
-
         robot_action.kp = kp_;
         robot_action.kd = kd_;
         robot_action.tau_ff = VecXf::Zero(motor_num);
@@ -185,19 +162,18 @@ public:
             input_observationShape.size()
         );
 
-        std::vector<Ort::Value> inputs;
-        inputs.emplace_back(std::move(input_tensor));  // 避免拷贝构造
-        
-        auto outputs = session_.Run(
+        Ort::Value output{nullptr};
+        session_.Run(
             Ort::RunOptions{nullptr},
             input_names_,
-            inputs.data(),
+            &input_tensor,
             1,
             output_names_,
+            &output,
             1
         );
 
-        float* action_data = outputs[0].GetTensorMutableData<float>();
+        float* action_data = output.GetTensorMutableData<float>();
         Eigen::Map<Eigen::VectorXf> action_map(action_data, action_dim);
         return VecXf(action_map);  // 返回一个Eigen向量的副本
     }
@@ -209,8 +185,9 @@ public:
         Vec3f command = Vec3f(uc.forward_vel_scale * 1.5, uc.side_vel_scale * 0.5, uc.turnning_vel_scale * 0.6);
 
         for (int i = 0; i < action_dim; ++i){
-            joint_pos_rl(i) = ro.joint_pos(robot2policy_idx[i]);
-            joint_vel_rl(i) = ro.joint_vel(robot2policy_idx[i]) * dof_vel_scale_;
+            const auto slot = s10_joint_order::robot_index_for_policy_slot[i];
+            joint_pos_rl(i) = ro.joint_pos(slot);
+            joint_vel_rl(i) = ro.joint_vel(slot) * dof_vel_scale_;
         }
         joint_pos_rl.segment(12, 4).setZero();
 
@@ -238,7 +215,7 @@ public:
 
         
         for (int i = 0; i < action_dim; ++i){
-            tmp_action_eigen(i) = current_action_eigen(policy2robot_idx[i]);
+            tmp_action_eigen(i) = current_action_eigen(s10_joint_order::policy_index_for_robot_slot[i]);
             tmp_action_eigen(i) *= action_scale_robot[i];
         }
         tmp_action_eigen += dof_default_eigen_robot;

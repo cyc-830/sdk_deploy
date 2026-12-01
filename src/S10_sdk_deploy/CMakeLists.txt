@@ -71,6 +71,13 @@ add_executable(s10_policy_template
   run_policy/s10_policy_gains.cpp
 )
 
+if(_s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
+   AND NOT DEFINED CMAKE_UNITY_BUILD)
+  # Both files use the Eigen control types. Their sources stay independent.
+  set_target_properties(s10_policy_template PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+  set_source_files_properties(interface/dds_command.cpp state_machine/parameters/s10_control_parameters.cpp
+    PROPERTIES UNITY_GROUP control)
+endif()
 add_library(onnxruntime SHARED IMPORTED)
 set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION "${THIRD_PARTY}/onnxruntime//${BUILD_PLATFORM}/lib/libonnxruntime.so")
 
