@@ -277,7 +277,15 @@ private:
         if (!buf || len == 0) return false;
 
         try {
+#if defined(NDEBUG) && !JSON_DIAGNOSTICS && NLOHMANN_JSON_VERSION_MAJOR == 3 && NLOHMANN_JSON_VERSION_MINOR == 11 && NLOHMANN_JSON_VERSION_PATCH == 3
+            // Use the bundled text parser and its normal DOM for commands without a callback.
+            json parsed;
+            nlohmann::detail::json_sax_dom_parser<json> dom(parsed);
+            json::sax_parse(buf, buf + len, &dom, json::input_format_t::json, true);
+            document = std::move(parsed);
+#else
             document = json::parse(buf, buf + len);
+#endif
 
             if (!document.is_object() || !document.contains("PatrolDevice"))
                 throw std::runtime_error("No PatrolDevice");
