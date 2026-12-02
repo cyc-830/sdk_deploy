@@ -12,6 +12,10 @@ if [[ $out == / || $out == "$root" || $out == "$root/src" || $out == "$root"/src
     echo 'Choose a separate build output directory' >&2
     exit 2
 fi
+# A capability-bearing taskset can drop TMPDIR. GCC also accepts TMP and TEMP.
+export TMPDIR="${TMPDIR:-${TMP:-$out/tmp}}"
+mkdir -p -- "$TMPDIR"
+export TMP="$TMPDIR" TEMP="$TMPDIR"
 # Affinity includes the install and configuration tools, as well as native compilation.
 if [[ $(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status) != 4-7 ]]; then
     if [[ ${S10_CHECKED_WORKSPACE_AFFINITY:-0} == 1 ]]; then
