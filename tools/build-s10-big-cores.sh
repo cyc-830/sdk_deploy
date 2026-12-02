@@ -27,11 +27,26 @@ cmd=(taskset -c 4,5,6,7 colcon --log-base "$out/log" build --executor sequential
      --build-base "$out/build" --install-base "$out/install" --event-handlers desktop_notification-
      --cmake-args -DBUILD_PLATFORM=arm "$@")
 TIMEFORMAT='Wall %3R s | User %3U s | System %3S s'
+build_packages() (
+    if [[ ${S10_EARLY_GAMEPAD:-0} != 1 ]]; then exec "${cmd[@]}"; fi
+    export S10_EARLY_GAMEPAD_DIR="$out/.s10-gamepad"
+    mkdir -p "$S10_EARLY_GAMEPAD_DIR"
+    taskset -c 5 bash "$s10_entry/s10-parallel/gamepad.bash" \
+        "$repo/src/S10_sdk_deploy" "$S10_EARLY_GAMEPAD_DIR" \
+        -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ "$@" > "$S10_EARLY_GAMEPAD_DIR/early.log" 2>&1 &
+    local prepare=$! rc=0
+    "${cmd[@]}" || rc=$?
+    if ! wait "$prepare"; then
+        cat "$S10_EARLY_GAMEPAD_DIR/early.log" >&2
+        return 1
+    fi
+    return "$rc"
+)
 {
     printf 'Source %s\nOutput %s\n' "$repo" "$out"
     printf 'ROS %s | Ninja %s | CMAKE_BUILD_PARALLEL_LEVEL=%s | CCACHE_DISABLE=%s\n' \
         "$ROS_DISTRO" "$(ninja --version)" "$CMAKE_BUILD_PARALLEL_LEVEL" "$CCACHE_DISABLE"
     taskset -c 4,5,6,7 awk '/^Cpus_allowed_list:/ {print}' /proc/self/status
     printf 'Command'; printf ' %q' "${cmd[@]}"; printf '\n'
-    time "${cmd[@]}"
+    time build_packages "$@"
 } 2>&1 | tee "$(mktemp "$out/console.XXXXXX.log")"

@@ -25,18 +25,6 @@ if(BUILD_PLATFORM STREQUAL "arm")
   set(CMAKE_CXX_COMPILER "aarch64-linux-gnu-g++") 
 endif()
 
-# 查找依赖包
-find_package(ament_cmake REQUIRED)
-find_package(rclcpp REQUIRED)
-find_package(std_msgs REQUIRED)
-if(DEFINED ENV{S10_DRDDS_BUILD_PACKAGE})
-  set(drdds_DIR "$ENV{S10_DRDDS_BUILD_PACKAGE}" CACHE PATH "Local drdds build package" FORCE)
-endif()
-find_package(drdds REQUIRED)
-if(EXISTS "${drdds_DIR}/../CMakeCache.txt" AND drdds_DIR MATCHES "/s10-build-package$")
-  include("${CMAKE_CURRENT_SOURCE_DIR}/../../tools/s10-parallel/InstalledRpath.cmake")
-endif()
-
 set(THIRD_PARTY ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 
 include_directories(
@@ -52,19 +40,41 @@ include_directories(
   ${THIRD_PARTY}/onnxruntime/${BUILD_PLATFORM}/include
 )
 
-# 子目录
-add_subdirectory(interface)
-
-# 运行时路径设置
+# Both the ordinary application and its standalone build tools use these
+# linker settings, including the runtime search path of the policy publisher.
 set(CMAKE_EXE_LINKER_FLAGS "-Wl,--disable-new-dtags")
 set(CMAKE_BUILD_WITH_INSTALL_RPATH TRUE)
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
-
-
-set(CMAKE_INSTALL_RPATH 
+set(CMAKE_INSTALL_RPATH
   ${THIRD_PARTY}/onnxruntime/${BUILD_PLATFORM}/lib/
   ../lib/onnxruntime/
 )
+
+# Neither target uses ROS or this build's generated message types.
+if(S10_GAMEPAD_ONLY)
+  add_subdirectory(interface)
+  include(cmake/PolicyPublisher.cmake)
+  return()
+endif()
+
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(std_msgs REQUIRED)
+if(DEFINED ENV{S10_DRDDS_BUILD_PACKAGE})
+  set(drdds_DIR "$ENV{S10_DRDDS_BUILD_PACKAGE}" CACHE PATH "Local drdds build package" FORCE)
+endif()
+find_package(drdds REQUIRED)
+if(EXISTS "${drdds_DIR}/../CMakeCache.txt" AND drdds_DIR MATCHES "/s10-build-package$")
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../tools/s10-parallel/InstalledRpath.cmake")
+endif()
+
+set(S10_EARLY_GAMEPAD_DIR "$ENV{S10_EARLY_GAMEPAD_DIR}" CACHE PATH "Independent native gamepad build directory")
+if(S10_EARLY_GAMEPAD_DIR AND BUILD_PLATFORM STREQUAL "arm" AND CMAKE_GENERATOR STREQUAL "Ninja"
+    AND NOT CMAKE_CROSSCOMPILING AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18)
+  include(cmake/EarlyGamepad.cmake)
+else()
+  add_subdirectory(interface)
+endif()
 
 file(GLOB_RECURSE STATE_MACHINE_SRC "state_machine/*.c*")
 

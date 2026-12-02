@@ -1,8 +1,8 @@
 # Native ELF data publication prototype. The GNU linker performs the full Release
 # link once per code change. objcopy replaces two declared sections per gain edit.
-find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-add_executable(s10_publish_policy_image EXCLUDE_FROM_ALL run_policy/publish-gains.cpp)
-target_link_libraries(s10_publish_policy_image PRIVATE OpenSSL::Crypto)
+if(NOT TARGET s10_publish_policy_image)
+  include("${CMAKE_CURRENT_LIST_DIR}/PolicyPublisher.cmake")
+endif()
 set_target_properties(s10_policy_template PROPERTIES OUTPUT_NAME "rl_deploy.template")
 set(policy_note "${CMAKE_CURRENT_BINARY_DIR}/s10-template.note")
 set(policy_image "${CMAKE_CURRENT_BINARY_DIR}/rl_deploy")

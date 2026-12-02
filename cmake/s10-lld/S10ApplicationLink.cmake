@@ -1,5 +1,5 @@
 # Opt-in CMAKE_PROJECT_INCLUDE for the ARM S10 executable on ROS 2 Jazzy.
-if(NOT PROJECT_NAME STREQUAL "s10_sdk_deploy" OR NOT BUILD_PLATFORM STREQUAL "arm")
+if(S10_GAMEPAD_ONLY OR NOT PROJECT_NAME STREQUAL "s10_sdk_deploy" OR NOT BUILD_PLATFORM STREQUAL "arm")
   return()
 endif()
 
