@@ -95,9 +95,12 @@ endif()
 
 if(_s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
    AND NOT DEFINED CMAKE_UNITY_BUILD)
-  # Both files use the Eigen control types. Their sources stay independent.
+  # Compile the two command factories without the robot's Eigen state types.
+  # The hardware and command consumers share those state types.
+  target_compile_definitions(s10_policy_template PRIVATE S10_SEPARATE_COMMAND_ENDPOINTS)
+  target_sources(s10_policy_template PRIVATE interface/dds_command_subscriptions.cpp)
   set_target_properties(s10_policy_template PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
-  set_source_files_properties(interface/dds_command.cpp state_machine/parameters/s10_control_parameters.cpp
+  set_source_files_properties(interface/robot/hardware/s10_hardware.cpp interface/dds_command.cpp state_machine/parameters/s10_control_parameters.cpp
     PROPERTIES UNITY_GROUP control)
 endif()
 add_library(onnxruntime SHARED IMPORTED)

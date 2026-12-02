@@ -1,4 +1,7 @@
 #include "s10_registration_extern.hpp"
+#ifdef S10_SEPARATE_COMMAND_ENDPOINTS
+#include "s10_command_binding_extern.hpp"
+#endif
 #include "s10_interfaces.h"
 #include "dds_command_interface.hpp"
 
