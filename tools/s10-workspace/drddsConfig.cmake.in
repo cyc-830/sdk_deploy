@@ -1,0 +1,2 @@
+include([==[@SDK_OUTPUT@/build/drdds/ament_cmake_export_dependencies/ament_cmake_export_dependencies-extras.cmake]==])
+set(drdds_TARGETS "@targets@")

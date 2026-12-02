@@ -1,0 +1,20 @@
+--- a/src/build.cc
++++ b/src/build.cc
+@@ -17,2 +17,3 @@
+ #include <assert.h>
++#include <cstdlib>
+ #include <errno.h>
+@@ -680,6 +681,13 @@
+ // Phony edges are free (0 cost), all other edges are weighted by their
+ // previous elapsed time if available
+ int64_t EdgeWeightHeuristic(Edge *edge) {
++  if (!edge->is_phony() && edge->prev_elapsed_time_millis < 0) {
++    const std::string hint = edge->GetBinding("cold_cost_ms");
++    if (!hint.empty() && hint.size() <= 6 && hint.find_first_not_of("0123456789") == std::string::npos) {
++      const long cost = std::strtol(hint.c_str(), nullptr, 10);
++      if (cost > 0) return cost;
++    }
++  }
+   int64_t prev_elapsed_time_millis =
+     edge->prev_elapsed_time_millis < 0 ? 1 : edge->prev_elapsed_time_millis;
+   return edge->is_phony() ? 0 : prev_elapsed_time_millis;
