@@ -3,13 +3,17 @@
 从 SDK 根目录运行。此入口适用于原生 ARM64、ROS 2 Jazzy、CMake 3.28 及以上，进程必须可以使用 CPU 4、5、6、7。官方 colcon 和 ROSIDL 的 Python 运行依赖用于包发现、绑定生成与安装。
 
 ```bash
-tools/build-s10-workspace.sh "$HOME/s10-workspace"
-source "$HOME/s10-workspace/install/setup.bash"
+./tools/build-s10-workspace.sh --packages-up-to s10_sdk_deploy --cmake-args -DBUILD_PLATFORM=arm
+source build/s10-workspace/install/setup.bash
 ```
+
+默认输出到仓库内的 `build/s10-workspace`。`--cmake-args` 后可传 CMake 配置选项，例如 `-DCMAKE_BUILD_TYPE=Release`、`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 或 `-C <初始化缓存文件>`。联合入口固定构建 `s10_sdk_deploy` 及其依赖 `drdds`，使用 ARM 和 Ninja。指定自定义输出目录时，继续使用 `./tools/build-s10-workspace.sh OUTPUT [CMake 参数]`。
 
 两包使用各自的 CMakeLists 和原优化配置。上层 CMake 在一张 Ninja 图中建立真实生产者与消费者边，colcon 调用两个真实安装脚本并生成各自的前缀。核 5 先编手柄库和策略发布工具，首次配置使用核 4、6、7。冷构建时，核 5 接着运行官方 colcon，准备包发现和安装入口。第一个包在复制文件前等待。随后四个大核以四作业编译，两包在编译成功后依次安装。如果编译失败，入口返回错误，可在同一输出目录修复后重试。可重复使用同一输出目录。普通 colcon 可直接在另一输出目录中使用。
 
-实测加权配置还使用已安装的十个原生生成器、LLD、编译器内存选项和下列可选 Ninja。把示例中的环境变量设为本机安装位置。已有 SDK 工具 `tools/prepare-s10-jazzy-c-generator.sh` 对应 Jazzy 的原生生成器准备步骤。
+实测配置使用加权 Ninja、十个原生生成器、LLD 和 GCC 编译期分配器。将工具预先放在仓库内或仓库旁的 `toolchain/` 目录，布局为 `bin/ninja`、`ld.lld`、`prefix/`（原生生成器）和 `libjemalloc.so.2`。也可用 `S10_WORKSPACE_TOOLCHAIN` 指定该目录。脚本识别工具后仍使用上面同一条命令，调用者可用 CMake 参数覆盖可选配置。已有 SDK 工具 `tools/prepare-s10-jazzy-c-generator.sh` 对应 Jazzy 的原生生成器准备步骤。
+
+也可以分别指定工具位置，沿用原来的显式配置入口。
 
 ```bash
 export S10_WORKSPACE_NINJA="$WEIGHTED_NINJA_BIN"
