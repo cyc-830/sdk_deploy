@@ -5,7 +5,7 @@
 namespace interface {
 rclcpp::Subscription<drdds::msg::ImuData>::SharedPtr SubscribeImu(
     rclcpp::Node& node, DdsInterface* receiver, void (DdsInterface::*callback)(drdds::msg::ImuData::SharedPtr)) {
-    return s10_registration::Subscribe<drdds::msg::ImuData>(node, "/IMU_DATA", 10,
+    return s10_registration::Subscribe<drdds::msg::ImuData>(node, "/IMU_DATA", rclcpp::QoS(10).best_effort(),
         std::bind(callback, receiver, std::placeholders::_1));
 }
 rclcpp::Subscription<drdds::msg::BatteryData>::SharedPtr SubscribeBattery(

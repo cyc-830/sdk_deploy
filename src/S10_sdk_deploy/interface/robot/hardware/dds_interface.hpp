@@ -130,7 +130,7 @@ public:
         battery_data_.resize(interface::BATTERY_DATA_SIZE);
 
         joint_cmd_pub_ = node_->create_publisher<drdds::msg::JointsDataCmd>("/JOINTS_CMD", 10);
-        joint_data_sub_ = s10_registration::Subscribe<drdds::msg::JointsData>(*node_, "/JOINTS_DATA", 10,
+        joint_data_sub_ = s10_registration::Subscribe<drdds::msg::JointsData>(*node_, "/JOINTS_DATA", rclcpp::QoS(10).best_effort(),
                                     std::bind(&DdsInterface::Handler, this,std::placeholders::_1));
         SubscribeSensors();
 
