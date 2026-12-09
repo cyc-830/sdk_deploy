@@ -26,6 +26,8 @@ tmp/
 *~
 
 # Local tools, environments, and machine-specific configuration
+/toolchain/jazzy-arm64-v1/
+/toolchain/.s10-*
 .vscode/
 .idea/
 .codex/

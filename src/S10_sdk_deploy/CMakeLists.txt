@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.10)
 
+if(CMAKE_GENERATOR STREQUAL "Ninja")
+  include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/s10-toolchain/S10BundledTools.cmake" OPTIONAL)
+endif()
 project(s10_sdk_deploy LANGUAGES CXX)
 
 # 设置C++标准

@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.12)
+include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/s10-toolchain/S10BundledTools.cmake" OPTIONAL)
+include(cmake/DrddsMakeTimestamps.cmake)
 project(drdds)
 # Keep newly installed or updated paths visible during incremental builds.
 if(NOT DEFINED CMAKE_INSTALL_MESSAGE)
@@ -53,6 +55,12 @@ if(_drdds_generator_dir)
   set(rosidl_generator_py_DIR "${_drdds_generator_dir}")
 endif()
 
+if(CMAKE_GENERATOR STREQUAL "Unix Makefiles" AND NOT CMAKE_CROSSCOMPILING
+   AND NOT DEFINED DRDDS_NATIVE_GENERATOR_PREFIX AND NOT DEFINED ENV{DRDDS_NATIVE_GENERATOR_PREFIX}
+   AND EXISTS "${_s10_build_toolchain}/prefix/share/rosidlcpp_generator_c/s10-jazzy-source-v1")
+  set(DRDDS_NATIVE_GENERATOR_PREFIX "${_s10_build_toolchain}/prefix" CACHE PATH "Native ROSIDL build tools")
+  set(DRDDS_NATIVE_C_TYPESOURCE ON CACHE BOOL "Use the prepared Jazzy C generator")
+endif()
 include(cmake/DrddsNativeGenerators.cmake)
 include(cmake/DrddsSourceScheduling.cmake)
 if(_drdds_generator_dir AND _s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja"
@@ -62,6 +70,7 @@ if(_drdds_generator_dir AND _s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja"
 endif()
 include(cmake/DrddsIdlPaths.cmake)
 drdds_prepare_idl_paths(_drdds_restore_normalizer)
+
 rosidl_generate_interfaces(${PROJECT_NAME}
   ${MSG_FILES}
   ${SRV_FILES}

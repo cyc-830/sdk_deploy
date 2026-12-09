@@ -1,0 +1,10 @@
+#!/bin/sh
+if [ "$#" = 3 ] && [ "$1" = -E ] && [ "$2" = touch_nocreate ]; then
+  case "$3" in
+    rosidl_*/*)
+      if [ -f "$3" ] && [ ! -L "$3" ] && '@_drdds_touch@' -c -- "$3"; then
+        exit 0
+      fi ;;
+  esac
+fi
+exec '@CMAKE_COMMAND@' "$@"

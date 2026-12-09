@@ -123,6 +123,9 @@ if [[ -z $toolchain_dir && $explicit_output == false ]]; then
             break
         fi
     done
+    if [[ -z $toolchain_dir ]]; then
+        toolchain_dir=$(bash "$root/tools/s10-workspace/unpack-toolchain.sh")
+    fi
 fi
 if [[ -n $toolchain_dir ]]; then
     toolchain_dir=$(realpath -e -- "$toolchain_dir") || fail "Cannot find S10 toolchain: $toolchain_dir"
@@ -132,6 +135,7 @@ if [[ -n $toolchain_dir ]]; then
         fail "Incomplete S10 build toolchain: $toolchain_dir"
     fi
     ninja_choice=${ninja_choice:-$toolchain_dir/bin/ninja}
+    export S10_WORKSPACE_TOOLCHAIN="$toolchain_dir"
     export S10_LLD_BIN_DIR=${S10_LLD_BIN_DIR:-$toolchain_dir}
     export CXXFLAGS=${CXXFLAGS-'--param=ggc-min-heapsize=1048576 --param=ggc-min-expand=150'}
     profile_args=(

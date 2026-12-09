@@ -1,0 +1,6 @@
+#!/bin/sh
+# Preserve an explicit CMAKE_COMMAND override supplied by a parent Make.
+case " ${MAKEFLAGS-} ${GNUMAKEFLAGS-} " in
+  *" CMAKE_COMMAND="*) exec '@_drdds_gmake@' "$@" ;;
+esac
+exec '@_drdds_gmake@' 'CMAKE_COMMAND=@_drdds_make_dir@/cmake' "$@"

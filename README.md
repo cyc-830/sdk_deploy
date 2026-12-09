@@ -82,6 +82,8 @@ M20S SDK部署流程请查看[M20S SDK部署说明](src/M20S_sdk_deploy/README.m
 
 S10 SDK部署流程请查看[S10 SDK部署说明](src/S10_sdk_deploy/README.md)。
 
+S10 的普通 colcon、联合 Ninja 和标准 colcon 加速指令及实测耗时见 [S10 SDK 三种 ARM 编译入口](docs/s10-build-commands.md)。
+
 ## 4. 贡献者
 
 请参阅[贡献者](Contributors.md)页面查看贡献者列表。
