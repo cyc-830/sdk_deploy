@@ -162,11 +162,11 @@ touch "$out/COLCON_IGNORE"
 args=("${profile_args[@]}" "${cmake_options[@]}" "-DCMAKE_MAKE_PROGRAM=$ninja" -DBUILD_PLATFORM=arm)
 
 cpu_order='5 6 7 4'
-build_jobs=4
-if [[ ! -f $out/build/build.ninja && ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
+unset S10_WORKSPACE_BUSY_CORE_SHARE
+if [[ ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
     # Rank by busy time in a short sample. Use the fixed order to break ties.
-    selection=$(
-        { cat /proc/stat; sleep 0.20; cat /proc/stat; } | awk -v fixed_order="$cpu_order" '
+    if read -r -t 0.080 selection < <(
+        { cat /proc/stat; sleep 0.06; cat /proc/stat; } | awk -v fixed_order="$cpu_order" '
             /^cpu[4-7] / {
                 cpu = substr($1, 4)
                 busy = $2 + $3 + $4 + $7 + $8 + $9
@@ -187,13 +187,21 @@ if [[ ! -f $out/build/build.ninja && ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
                     }
                     order[j + 1] = cpu
                 }
-                # The tested high-contention case has one busy core and three idle ones.
-                jobs = load[order[4]] >= 45 && load[order[3]] < 15 ? 3 : 4
-                print jobs, order[1], order[2], order[3], order[4]
+                share = -1
+                if (load[order[4]] >= 40 && load[order[3]] < 20)
+                    share = load[order[4]] >= 100 ? 0 : int(100 - load[order[4]])
+                print share, order[1], order[2], order[3], order[4]
             }'
-    )
-    read -r build_jobs cpu_order <<< "$selection"
-    printf 'S10 big-core dispatch order: %s (%s jobs)\n' "$cpu_order" "$build_jobs"
+    ); then
+        read -r share cpu_order <<< "$selection"
+        if (( share >= 0 )); then
+            export S10_WORKSPACE_BUSY_CORE_SHARE=$share
+            printf 'S10 CPU %s sampled free share: %s%%\n' "${cpu_order##* }" "$share"
+        fi
+    else
+        echo 'S10 load sample timed out. Using the fixed four-core order.' >&2
+    fi
+    printf 'S10 big-core dispatch order: %s (4 jobs)\n' "$cpu_order"
 fi
 export S10_WORKSPACE_CPU_ORDER="$cpu_order"
 read -r early_cpu configure_a configure_b configure_c <<< "$cpu_order"
@@ -253,8 +261,22 @@ else
     wait "$worker" || { cat "$out/early.log" >&2; exit 1; }
     if (( status )); then exit "$status"; fi
 fi
-perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja"
-cmake --build "$out/build" --parallel "$build_jobs"
+task_times=${S10_TASK_TIMES_FILE:-$root/build/s10-task-times.tsv}
+mkdir -p -- "$(dirname -- "$task_times")"
+export S10_WORKSPACE_CPU_TIMES
+S10_WORKSPACE_CPU_TIMES=$(mktemp -d "$out/build/.s10-task-times.XXXXXXXX")
+taskset -c "$early_cpu" perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja" "$task_times"
+status=0
+cmake --build "$out/build" --parallel 4 || status=$?
+if (( status )); then
+    rm -rf -- "$S10_WORKSPACE_CPU_TIMES"
+    exit "$status"
+fi
+(
+    flock -x 7
+    perl "$root/tools/s10-workspace/cold-costs.pl" --record "$out/build/.ninja_log" "$task_times"
+) 7>"$task_times.lock"
+rm -rf -- "$S10_WORKSPACE_CPU_TIMES"
 if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
     touch "$S10_WORKSPACE_INSTALL_GATE/complete"
     flock -u 8

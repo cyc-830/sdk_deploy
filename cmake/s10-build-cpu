@@ -19,11 +19,51 @@ while read -r key value; do
   fi
 done < /proc/self/status
 read -r -a cores <<< "${S10_WORKSPACE_CPU_ORDER:-5 6 7 4}"
-for slot in 0 1 2 3 4 5 6 7; do
-  exec {fd}>"$slots/slot-$slot"
-  if flock -n "$fd"; then
-    exec taskset -c "${cores[slot % 4]}" "$@"
+object=
+if [[ $mode == compile && -n ${S10_WORKSPACE_CPU_TIMES:-} ]]; then
+  for argument in "$@"; do
+    if [[ ${previous:-} == -o ]]; then object=$argument; break; fi
+    previous=$argument
+  done
+fi
+
+slot_order=(0 1 2 3 4 5 6 7)
+adaptive=false
+if [[ -n ${S10_WORKSPACE_BUSY_CORE_SHARE:-} && -f $slots/task-roles.tsv ]]; then
+  adaptive=true
+  allocation=
+  while IFS=$'\t' read -r target role; do
+    if [[ $target == "$object" ]]; then allocation=$role; break; fi
+  done < "$slots/task-roles.tsv"
+  case $allocation in
+    fast) slot_order=(0 1 2) ;;
+    busy) slot_order=(3) ;;
+    *) slot_order=(3 0 1 2) ;;
+  esac
+fi
+
+while true; do
+  for slot in "${slot_order[@]}"; do
+    exec {fd}>"$slots/slot-$slot"
+    if flock -n "$fd"; then
+      cpu=${cores[slot % 4]}
+      if [[ -z $object ]]; then exec taskset -c "$cpu" "$@"; fi
+      # Time the compiler and its children without capturing their diagnostics.
+      TIMEFORMAT='%3U %3S'
+      result=0
+      { time taskset -c "$cpu" "$@" 2>&3 || result=$?; } \
+        3>&2 2>"$S10_WORKSPACE_CPU_TIMES/slot-$slot.time"
+      if (( result == 0 )) && read -r user system < "$S10_WORKSPACE_CPU_TIMES/slot-$slot.time"; then
+        user=${user/,/.}
+        system=${system/,/.}
+        printf '%s\t%d\n' "$object" "$((10#${user/./} + 10#${system/./}))" >> "$S10_WORKSPACE_CPU_TIMES/slot-$slot.tsv"
+      fi
+      exit "$result"
+    fi
+    exec {fd}>&-
+  done
+  if [[ $adaptive == false ]]; then
+    exec "$@"
   fi
-  exec {fd}>&-
+  sleep 0.02
 done
-exec "$@"
