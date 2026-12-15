@@ -9,7 +9,9 @@ source build/s10-workspace/install/setup.bash
 
 默认输出到仓库内的 `build/s10-workspace`。`--cmake-args` 后可传 CMake 配置选项，例如 `-DCMAKE_BUILD_TYPE=Release`、`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 或 `-C <初始化缓存文件>`。联合入口固定构建 `s10_sdk_deploy` 及其依赖 `drdds`，使用 ARM 和 Ninja。指定自定义输出目录时，继续使用 `./tools/build-s10-workspace.sh OUTPUT [CMake 参数]`。
 
-两包使用各自的 CMakeLists 和原优化配置。上层 CMake 在一张 Ninja 图中建立真实生产者与消费者边，colcon 调用两个真实安装脚本并生成各自的前缀。核 5 先编手柄库和策略发布工具，首次配置使用核 4、6、7。冷构建时，核 5 接着运行官方 colcon，准备包发现和安装入口。第一个包在复制文件前等待。随后四个大核以四作业编译，两包在编译成功后依次安装。如果编译失败，入口返回错误，可在同一输出目录修复后重试。可重复使用同一输出目录。普通 colcon 可直接在另一输出目录中使用。
+两包使用各自的 CMakeLists 和原优化配置。上层 CMake 在一张 Ninja 图中声明两包的依赖。首次构建时，一个大核先编手柄库和策略发布工具，再运行 colcon 准备安装。其余大核并行执行 CMake 配置。编译成功后，colcon 依次运行两包的安装脚本。可重复使用同一输出目录。
+
+联合入口在全量构建启动时采样 CPU 4–7 的占用率，优先使用空闲大核。如果一个大核占用至少 45%，其余三个均低于 15%，正式编译采用三路并行，避免大对象被拖在忙核上。其余情况采用四路并行。每次全量构建开始时选择一次。需要用原来的固定分配和四路并行复测时，在命令前加 `S10_FIXED_CPU_ORDER=1`。增量构建采用固定分配。
 
 实测配置使用加权 Ninja、十个原生生成器、LLD 和 GCC 编译期分配器。默认入口会解包随库提供的工具。也可通过 `S10_WORKSPACE_TOOLCHAIN` 指定已有的 `toolchain/`，布局为 `bin/ninja`、`ld.lld`、`prefix/`（原生生成器）和 `libjemalloc.so.2`。调用者可用 CMake 参数覆盖可选配置。 [三种 ARM 编译入口](../../docs/s10-build-commands.md)
 
