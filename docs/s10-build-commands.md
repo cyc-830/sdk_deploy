@@ -25,6 +25,8 @@ taskset -c 4,5,6,7 colcon build --packages-up-to s10_sdk_deploy --cmake-args -DB
 
 脚本加载 ROS 2 Jazzy，两包使用同一张 Ninja 构建图，使用原生 ROSIDL。产物位于 `build/s10-workspace/install/`。
 
+默认 `--realtime` 按 CPU 负载实时分配编译任务。仅在停控的测试台上可选 `--preempt`，让 Ninja 和它派发的任务使用 `chrt -r 99`。调度选项放在 `--cmake-args` 之前。[调度模式与权限说明](../tools/s10-workspace/README.md#调度模式)
+
 ### 标准 colcon 加速
 
 ```bash

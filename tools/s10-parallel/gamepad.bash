@@ -9,4 +9,6 @@ exec 8>"$build/.s10-gamepad.lock"
 flock -x 8
 export S10_PARENT_BIG4_MASK=4-7
 cmake -S "$src" -B "$build" -G Ninja "$@" -DBUILD_PLATFORM=arm -DS10_GAMEPAD_ONLY=ON
-cmake --build "$build" --target interface s10_publish_policy_image --parallel 1
+priority=()
+if [[ ${S10_WORKSPACE_PREEMPT:-0} == 1 ]]; then priority=(chrt -r 99); fi
+"${priority[@]}" cmake --build "$build" --target interface s10_publish_policy_image --parallel 1

@@ -3,8 +3,10 @@
 set -eo pipefail
 
 usage() {
-    printf 'Usage: %s [--packages-up-to s10_sdk_deploy] [--cmake-args CMAKE_OPTIONS...]\n' "$0"
-    printf '       %s OUTPUT [CMAKE_OPTIONS...]\n' "$0"
+    printf 'Usage: %s [--realtime | --preempt] [--packages-up-to s10_sdk_deploy] [--cmake-args CMAKE_OPTIONS...]\n' "$0"
+    printf '       %s OUTPUT [--realtime | --preempt] [CMAKE_OPTIONS...]\n' "$0"
+    printf '  --realtime  Adapt to measured CPU load during compilation (default).\n'
+    printf '  --preempt   Run native build steps with chrt -r 99. Use only on an idle test bench.\n'
 }
 
 fail() {
@@ -16,16 +18,17 @@ original_args=("$@")
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 out="$root/build/s10-workspace"
 explicit_output=false
-if [[ $# -gt 0 && $1 != -* ]]; then
-    out=$1
-    explicit_output=true
-    shift
-fi
+schedule=
 while (( $# )); do
     case $1 in
         -h|--help)
             usage
             exit 0
+            ;;
+        --realtime|--preempt)
+            [[ -z $schedule || $schedule == "${1#--}" ]] || fail 'Choose either --realtime or --preempt'
+            schedule=${1#--}
+            shift
             ;;
         --packages-up-to)
             [[ ${2:-} == s10_sdk_deploy ]] || fail '--packages-up-to expects s10_sdk_deploy'
@@ -35,9 +38,15 @@ while (( $# )); do
             shift
             break
             ;;
-        *)
+        -*)
             [[ $explicit_output == true ]] || fail "Unknown workspace argument '$1'. Put CMake options after --cmake-args."
             break
+            ;;
+        *)
+            [[ $explicit_output == false ]] || break
+            out=$1
+            explicit_output=true
+            shift
             ;;
     esac
 done
@@ -97,9 +106,8 @@ if [[ $out == / || $out == "$root" || $out == "$root/src" || $out == "$root"/src
     echo 'Choose a separate build output directory' >&2
     exit 2
 fi
-# A capability-bearing taskset can drop TMPDIR. GCC also accepts TMP and TEMP.
+# A capability-bearing taskset or chrt can drop TMPDIR. Preserve it for GCC.
 export TMPDIR="${TMPDIR:-${TMP:-$out/tmp}}"
-mkdir -p -- "$TMPDIR"
 export TMP="$TMPDIR" TEMP="$TMPDIR"
 # Affinity includes the install and configuration tools, as well as native compilation.
 if [[ $(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status) != 4-7 ]]; then
@@ -110,6 +118,19 @@ if [[ $(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status) != 4-7 ]]; then
     export S10_CHECKED_WORKSPACE_AFFINITY=1
     exec taskset -c 4,5,6,7 bash "$root/tools/build-s10-workspace.sh" "${original_args[@]}"
 fi
+build_priority=()
+unset S10_WORKSPACE_PREEMPT
+if [[ $schedule == preempt ]]; then
+    command -v chrt >/dev/null || fail '--preempt requires chrt from util-linux'
+    build_priority=(chrt -r 99)
+    "${build_priority[@]}" /bin/true ||
+        fail 'Cannot use SCHED_RR 99 as the current user. Check the real-time limit or run without --preempt.'
+    export S10_WORKSPACE_PREEMPT=1
+    echo 'S10 schedule: preempt (native builds, SCHED_RR 99, no live migrations). Keep robot control stopped.' >&2
+else
+    echo 'S10 schedule: realtime (load-aware scheduling, inherited process priority)'
+fi
+mkdir -p -- "$TMPDIR"
 source "${S10_ROS_SETUP:-/opt/ros/jazzy/setup.bash}"
 
 # A prepared toolchain beside the checkout is used by the board deployment.
@@ -165,6 +186,7 @@ args=("${profile_args[@]}" "${cmake_options[@]}" "-DCMAKE_MAKE_PROGRAM=$ninja" -
 
 cpu_order='5 6 7 4'
 monitor_hz=${S10_MONITOR_HZ:-1}
+if [[ $schedule == preempt ]]; then monitor_hz=0; fi
 case $monitor_hz in
     0|0.2|0.5|1) ;;
     *) fail 'S10_MONITOR_HZ must be 0, 0.2, 0.5 or 1' ;;
@@ -250,9 +272,13 @@ if [[ $monitor_hz != 0 && -s $S10_WORKSPACE_CPU_TIMES/plan.tsv ]]; then
     taskset -c 0-3 perl "$balancer" "$out/build/.s10-cpu-slots" "$monitor_hz" "$$" \
         > "$out/s10-balance.log" 2>&1 &
     export S10_WORKSPACE_WATCHER=$!
+elif [[ -e $out/s10-balance.log ]]; then
+    echo 'Live migration disabled for this build.' > "$out/s10-balance.log"
 fi
 status=0
-cmake --build "$out/build" --parallel 4 || status=$?
+# The dispatcher must run at the same priority as its workers. Otherwise a
+# compiler on an isolated core can stall Ninja even when other cores are free.
+"${build_priority[@]}" cmake --build "$out/build" --parallel 4 || status=$?
 if [[ -n ${S10_WORKSPACE_WATCHER:-} ]]; then
     kill "$S10_WORKSPACE_WATCHER" 2>/dev/null || true
     wait "$S10_WORKSPACE_WATCHER" || echo 'S10 monitor stopped. See s10-balance.log' >&2

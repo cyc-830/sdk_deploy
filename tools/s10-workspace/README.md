@@ -11,6 +11,24 @@ source build/s10-workspace/install/setup.bash
 
 两包使用各自的 CMakeLists 和原优化配置。上层 CMake 在一张 Ninja 图中声明两包的依赖。首次构建时，一个大核先编手柄库和策略发布工具，再运行 colcon 准备安装。其余大核并行执行 CMake 配置。编译成功后，colcon 依次运行两包的安装脚本。可重复使用同一输出目录。
 
+### 调度模式
+
+默认的 `--realtime` 按运行中的 CPU 负载实时调整任务位置。编译器继承调用者的调度策略。普通用户从常规终端执行时使用 `SCHED_OTHER`。不加参数即为此模式。
+
+只在停止运动控制的测试台上使用抢占模式。在 `--cmake-args` 之前加 `--preempt`。
+
+```bash
+./tools/build-s10-workspace.sh --preempt --packages-up-to s10_sdk_deploy --cmake-args -DBUILD_PLATFORM=arm
+```
+
+`--preempt` 保留初始负载采样、历史耗时和四核分配，关闭运行中换核。脚本用 `chrt -r 99` 执行手柄和两包联合构建的 `cmake --build`。Ninja 及其启动的消息生成、编译、链接任务都使用 `SCHED_RR` 优先级 99。这样即使大核忙于编译，Ninja 仍能及时派发后续任务。配置、colcon 安装和最终运行的 SDK 不会被脚本提升优先级。
+
+切换模式可以复用原构建目录，已完成的对象不会因优先级变化而重新编译。对比全量耗时需要分别指定新的空输出目录。
+
+脚本先用当前账号执行 `chrt -r 99 /bin/true`。该检查失败时直接退出，脚本不请求 sudo，不给文件设置权限。若普通用户无法使用实时优先级 99，请继续使用默认模式，或让设备管理员评估该账号的实时权限。
+
+实时优先级 99 可以让同核的后台任务长时间得不到 CPU，尤其在 `/proc/sys/kernel/sched_rt_runtime_us` 为 `-1` 时。请勿在运行控制、采集等有时限要求的任务时使用。[Linux 调度策略](https://man7.org/linux/man-pages/man7/sched.7.html) · [实时任务限流](https://docs.kernel.org/scheduler/sched-rt-group.html)
+
 ### 四个大核怎样分工
 
 联合入口固定四个 Ninja 作业，编译仍在 CPU 4–7 上进行。启动时用 40 毫秒采样各核可用时间，优先读取 `/proc/schedstat`，缺失时读取 `/proc/stat`。70 毫秒内未收到结果就沿用固定顺序。预计至少需要 5 个 CPU 秒的对象中，最长的四个按耗时从长到短，依次匹配可用时间从多到少的四个大核。忙核也参与编译，任务启动顺序仍受实际依赖约束。
