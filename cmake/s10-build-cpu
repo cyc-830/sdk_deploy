@@ -18,10 +18,11 @@ while read -r key value; do
     break
   fi
 done < /proc/self/status
+read -r -a cores <<< "${S10_WORKSPACE_CPU_ORDER:-5 6 7 4}"
 for slot in 0 1 2 3 4 5 6 7; do
   exec {fd}>"$slots/slot-$slot"
   if flock -n "$fd"; then
-    exec taskset -c "$((4 + (slot+1) % 4))" "$@"
+    exec taskset -c "${cores[slot % 4]}" "$@"
   fi
   exec {fd}>&-
 done

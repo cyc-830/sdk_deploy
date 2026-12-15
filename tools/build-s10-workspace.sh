@@ -160,8 +160,46 @@ if [[ -f $out/build/CMakeCache.txt ]] &&
 fi
 touch "$out/COLCON_IGNORE"
 args=("${profile_args[@]}" "${cmake_options[@]}" "-DCMAKE_MAKE_PROGRAM=$ninja" -DBUILD_PLATFORM=arm)
+
+cpu_order='5 6 7 4'
+build_jobs=4
+if [[ ! -f $out/build/build.ninja && ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
+    # Rank by busy time in a short sample. Use the fixed order to break ties.
+    selection=$(
+        { cat /proc/stat; sleep 0.20; cat /proc/stat; } | awk -v fixed_order="$cpu_order" '
+            /^cpu[4-7] / {
+                cpu = substr($1, 4)
+                busy = $2 + $3 + $4 + $7 + $8 + $9
+                total = busy + $5 + $6
+                if (cpu in previous_total && total > previous_total[cpu]) {
+                    load[cpu] = 100 * (busy - previous_busy[cpu]) / (total - previous_total[cpu])
+                }
+                previous_total[cpu] = total
+                previous_busy[cpu] = busy
+            }
+            END {
+                split(fixed_order, preference, " ")
+                for (i = 1; i <= 4; ++i) {
+                    cpu = preference[i]
+                    bucket = int(load[cpu] / 10)
+                    for (j = i - 1; j > 0 && int(load[order[j]] / 10) > bucket; --j) {
+                        order[j + 1] = order[j]
+                    }
+                    order[j + 1] = cpu
+                }
+                # The tested high-contention case has one busy core and three idle ones.
+                jobs = load[order[4]] >= 45 && load[order[3]] < 15 ? 3 : 4
+                print jobs, order[1], order[2], order[3], order[4]
+            }'
+    )
+    read -r build_jobs cpu_order <<< "$selection"
+    printf 'S10 big-core dispatch order: %s (%s jobs)\n' "$cpu_order" "$build_jobs"
+fi
+export S10_WORKSPACE_CPU_ORDER="$cpu_order"
+read -r early_cpu configure_a configure_b configure_c <<< "$cpu_order"
+
 run_gamepad() {
-    taskset -c 5 bash "$root/tools/s10-parallel/gamepad.bash" \
+    taskset -c "$early_cpu" bash "$root/tools/s10-parallel/gamepad.bash" \
         "$root/src/S10_sdk_deploy" "$S10_EARLY_GAMEPAD_DIR" \
         -DCMAKE_CXX_COMPILER=aarch64-linux-gnu-g++ -DCMAKE_BUILD_TYPE=Release "${args[@]}" > "$out/early.log" 2>&1
 }
@@ -191,13 +229,13 @@ if [[ ! -f $out/build/build.ninja ]]; then
         return "$status"
     }
     trap finish EXIT
-    (exec 8>&-; run_gamepad && run_colcon taskset -c 5) &
+    (exec 8>&-; run_gamepad && run_colcon taskset -c "$early_cpu") &
 else
     run_gamepad &
 fi
 worker=$!
 status=0
-env S10_PARENT_BIG4_MASK=4-7 taskset -c 4,6,7 cmake -S "$root/tools/s10-workspace" \
+env S10_PARENT_BIG4_MASK=4-7 taskset -c "$configure_a,$configure_b,$configure_c" cmake -S "$root/tools/s10-workspace" \
     -B "$out/build" -G Ninja "${args[@]}" "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" || status=$?
 if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
     if (( status )); then exit "$status"; fi
@@ -216,7 +254,7 @@ else
     if (( status )); then exit "$status"; fi
 fi
 perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja"
-cmake --build "$out/build" --parallel 4
+cmake --build "$out/build" --parallel "$build_jobs"
 if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
     touch "$S10_WORKSPACE_INSTALL_GATE/complete"
     flock -u 8

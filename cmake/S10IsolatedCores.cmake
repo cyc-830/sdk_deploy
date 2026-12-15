@@ -16,7 +16,7 @@ string(STRIP "${_s10_isolated}" _s10_isolated)
 file(STRINGS "/proc/self/status" _s10_mask REGEX "^Cpus_allowed_list:")
 # An early consumer configuration occupies one slot in the same four-core jobserver.
 set(_s10_nested_slot FALSE)
-if("$ENV{S10_PARENT_BIG4_MASK}" STREQUAL "4-7" AND _s10_mask MATCHES "[ \t]4,6-7$")
+if("$ENV{S10_PARENT_BIG4_MASK}" STREQUAL "4-7" AND _s10_mask MATCHES "[ \t](5-7|4,6-7|4-5,7|4-6)$")
   set(_s10_nested_slot TRUE)
 endif()
 if(PROJECT_NAME STREQUAL "s10_sdk_deploy" AND "$ENV{S10_PARENT_BIG4_MASK}" STREQUAL "4-7"
