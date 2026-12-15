@@ -153,53 +153,31 @@ export S10_EARLY_GAMEPAD_DIR="$out/gamepad-build"
 mkdir -p -- "$out"
 exec 9>"$out/.s10-workspace.lock"
 flock -x 9
-if [[ -f $out/build/CMakeCache.txt ]] &&
-    ! grep -Fxq "CMAKE_HOME_DIRECTORY:INTERNAL=$root/tools/s10-workspace" "$out/build/CMakeCache.txt"; then
-    echo "A different CMake project already owns $out/build" >&2
-    exit 2
+if [[ -f $out/build/CMakeCache.txt ]]; then
+    # CMake may record the logical path used to enter a symlinked checkout.
+    cached_source=$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$out/build/CMakeCache.txt")
+    if [[ ! $cached_source -ef "$root/tools/s10-workspace" ]]; then
+        fail "CMake cache in $out/build points to '${cached_source:-unknown}', expected '$root/tools/s10-workspace'"
+    fi
 fi
 touch "$out/COLCON_IGNORE"
 args=("${profile_args[@]}" "${cmake_options[@]}" "-DCMAKE_MAKE_PROGRAM=$ninja" -DBUILD_PLATFORM=arm)
 
 cpu_order='5 6 7 4'
-unset S10_WORKSPACE_BUSY_CORE_SHARE
+monitor_hz=${S10_MONITOR_HZ:-1}
+case $monitor_hz in
+    0|0.2|0.5|1) ;;
+    *) fail 'S10_MONITOR_HZ must be 0, 0.2, 0.5 or 1' ;;
+esac
+unset S10_WORKSPACE_SPEEDS S10_WORKSPACE_WATCHER
+balancer="$root/tools/s10-workspace/cpu-balance.pl"
 if [[ ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
-    # Rank by busy time in a short sample. Use the fixed order to break ties.
-    if read -r -t 0.080 selection < <(
-        { cat /proc/stat; sleep 0.06; cat /proc/stat; } | awk -v fixed_order="$cpu_order" '
-            /^cpu[4-7] / {
-                cpu = substr($1, 4)
-                busy = $2 + $3 + $4 + $7 + $8 + $9
-                total = busy + $5 + $6
-                if (cpu in previous_total && total > previous_total[cpu]) {
-                    load[cpu] = 100 * (busy - previous_busy[cpu]) / (total - previous_total[cpu])
-                }
-                previous_total[cpu] = total
-                previous_busy[cpu] = busy
-            }
-            END {
-                split(fixed_order, preference, " ")
-                for (i = 1; i <= 4; ++i) {
-                    cpu = preference[i]
-                    bucket = int(load[cpu] / 10)
-                    for (j = i - 1; j > 0 && int(load[order[j]] / 10) > bucket; --j) {
-                        order[j + 1] = order[j]
-                    }
-                    order[j + 1] = cpu
-                }
-                share = -1
-                if (load[order[4]] >= 40 && load[order[3]] < 20)
-                    share = load[order[4]] >= 100 ? 0 : int(100 - load[order[4]])
-                print share, order[1], order[2], order[3], order[4]
-            }'
-    ); then
-        read -r share cpu_order <<< "$selection"
-        if (( share >= 0 )); then
-            export S10_WORKSPACE_BUSY_CORE_SHARE=$share
-            printf 'S10 CPU %s sampled free share: %s%%\n' "${cpu_order##* }" "$share"
-        fi
+    if IFS='|' read -r -t 0.070 order speeds < <(perl "$balancer" --sample); then
+        cpu_order=$order
+        export S10_WORKSPACE_SPEEDS="$speeds"
+        printf 'S10 CPU 4-7 available (%%): %s\n' "$speeds"
     else
-        echo 'S10 load sample timed out. Using the fixed four-core order.' >&2
+        echo 'S10 load sample unavailable. Using the fixed four-core order.' >&2
     fi
     printf 'S10 big-core dispatch order: %s (4 jobs)\n' "$cpu_order"
 fi
@@ -266,8 +244,21 @@ mkdir -p -- "$(dirname -- "$task_times")"
 export S10_WORKSPACE_CPU_TIMES
 S10_WORKSPACE_CPU_TIMES=$(mktemp -d "$out/build/.s10-task-times.XXXXXXXX")
 taskset -c "$early_cpu" perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja" "$task_times"
+if [[ $monitor_hz != 0 && -s $S10_WORKSPACE_CPU_TIMES/plan.tsv ]]; then
+    mkfifo "$S10_WORKSPACE_CPU_TIMES/events"
+    exec 6<>"$S10_WORKSPACE_CPU_TIMES/events"
+    taskset -c 0-3 perl "$balancer" "$out/build/.s10-cpu-slots" "$monitor_hz" "$$" \
+        > "$out/s10-balance.log" 2>&1 &
+    export S10_WORKSPACE_WATCHER=$!
+fi
 status=0
 cmake --build "$out/build" --parallel 4 || status=$?
+if [[ -n ${S10_WORKSPACE_WATCHER:-} ]]; then
+    kill "$S10_WORKSPACE_WATCHER" 2>/dev/null || true
+    wait "$S10_WORKSPACE_WATCHER" || echo 'S10 monitor stopped. See s10-balance.log' >&2
+    exec 6>&-
+    unset S10_WORKSPACE_WATCHER
+fi
 if (( status )); then
     rm -rf -- "$S10_WORKSPACE_CPU_TIMES"
     exit "$status"

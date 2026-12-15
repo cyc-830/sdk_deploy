@@ -104,28 +104,18 @@ for my $block (@blocks) {
     $long{$target} = $cost if $rule =~ /^C(?:XX)?_COMPILER/ && $cost >= 5000;
 }
 
-my $slots = "$build_dir/.s10-cpu-slots";
-if (exists $ENV{S10_WORKSPACE_BUSY_CORE_SHARE} && -d $slots) {
+if (exists $ENV{S10_WORKSPACE_SPEEDS} && -d "$build_dir/.s10-cpu-slots") {
+    # Pairing longest work with fastest cores minimizes the latest finish
+    # for a simultaneous four-job wave. Ninja still enforces the real DAG.
+    my @cores = split ' ', $ENV{S10_WORKSPACE_CPU_ORDER};
     my @longest = sort { $long{$b} <=> $long{$a} || $a cmp $b } keys %long;
-    my %role = map { $_ => 'fast' } @longest;
-    # Compare finishing the fourth object on the busy core against waiting for
-    # the first of the three faster cores and then compiling it there.
-    if (@longest >= 4) {
-        my ($third, $fourth) = @longest[2, 3];
-        my $share = $ENV{S10_WORKSPACE_BUSY_CORE_SHARE};
-        if (100 * $long{$fourth} <= $share * ($long{$third} + $long{$fourth})) {
-            $role{$fourth} = 'busy';
-        }
+    my @plan;
+    for my $slot (0 .. 3) {
+        last unless defined $longest[$slot];
+        my $target = $longest[$slot];
+        push @plan, "$target\t$slot\t$long{$target}\n";
+        printf "S10 task CPU %d %5d ms %s\n", $cores[$slot], $long{$target}, $target;
     }
-    for my $block (@blocks) {
-        next unless $block =~ /^build (\S+).*?: \w+(?: |$)/ && ($role{$1} // '') eq 'fast';
-        next if $block =~ /^  pool = /m;
-        $block =~ s/^([^\n]*\n)/$1  pool = s10_adaptive_fast\n/;
-    }
-    unshift @blocks, "pool s10_adaptive_fast\n  depth = 3\n\n";
-    write_file("$slots/task-roles.tsv", join '', map { "$_\t$role{$_}\n" } @longest);
-    for my $target (@longest) {
-        printf "S10 task %-4s %5d ms %s\n", $role{$target}, $long{$target}, $target;
-    }
+    write_file("$ENV{S10_WORKSPACE_CPU_TIMES}/plan.tsv", join '', @plan);
 }
 write_file($input, join '', @blocks);

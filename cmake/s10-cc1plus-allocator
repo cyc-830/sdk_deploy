@@ -4,6 +4,28 @@
 allocator=$1
 shift
 case "${1##*/}" in
-    cc1plus) export LD_PRELOAD="$allocator${LD_PRELOAD:+:$LD_PRELOAD}" ;;
+    cc1plus)
+        if [ -n "${S10_CPU_SLOT:-}" ]; then
+            # Register this exact frontend, including its kernel start time.
+            read -r stat < /proc/self/stat
+            printf '%s %s\n' "$S10_CPU_COST_MS" "$stat" > "$S10_WORKSPACE_CPU_TIMES/active-$S10_CPU_SLOT"
+        fi
+        if [ "$allocator" != - ]; then
+            export LD_PRELOAD="$allocator${LD_PRELOAD:+:$LD_PRELOAD}"
+        fi
+        ;;
+    as)
+        if [ -n "${S10_CPU_SLOT:-}" ] && [ -f "$S10_WORKSPACE_CPU_TIMES/mapping" ]; then
+            # The driver is still waiting on the original CPU after a migration.
+            read -r first second third fourth < "$S10_WORKSPACE_CPU_TIMES/mapping"
+            case "$S10_CPU_SLOT" in
+                0) core=$first ;;
+                1) core=$second ;;
+                2) core=$third ;;
+                3) core=$fourth ;;
+            esac
+            exec taskset -c "$core" "$@"
+        fi
+        ;;
 esac
 exec "$@"

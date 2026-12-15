@@ -36,6 +36,10 @@ if(S10_CC1PLUS_JEMALLOC AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_C
   endif()
   add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-wrapper>"
     "$<$<COMPILE_LANGUAGE:CXX>:${_s10_wrapper},${_s10_allocator}>")
+elseif(DEFINED SDK_OUTPUT AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT CMAKE_CROSSCOMPILING)
+  # The joint workspace also supports system GCC without the optional allocator.
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-wrapper>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_LIST_DIR}/s10-cc1plus-allocator,->")
 endif()
 
 find_program(_s10_taskset taskset)
@@ -48,6 +52,11 @@ set(_s10_slots "${CMAKE_BINARY_DIR}/.s10-cpu-slots")
 file(MAKE_DIRECTORY "${_s10_slots}")
 foreach(_s10_lang IN ITEMS C CXX)
   list(PREPEND CMAKE_${_s10_lang}_COMPILER_LAUNCHER "${_s10_launcher}" "${_s10_slots}" compile)
+  if(DEFINED SDK_OUTPUT AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.21)
+    # On isolated cores the kernel can place all ready linkers on the same
+    # busy core. Count them in the workspace's four concurrent jobs, too.
+    list(PREPEND CMAKE_${_s10_lang}_LINKER_LAUNCHER "${_s10_launcher}" "${_s10_slots}" link)
+  endif()
 endforeach()
 if(PROJECT_NAME STREQUAL "drdds")
   get_property(_s10_previous DIRECTORY PROPERTY RULE_LAUNCH_CUSTOM)
