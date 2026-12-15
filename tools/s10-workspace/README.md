@@ -21,13 +21,13 @@ source build/s10-workspace/install/setup.bash
 ./tools/build-s10-workspace.sh --preempt --packages-up-to s10_sdk_deploy --cmake-args -DBUILD_PLATFORM=arm
 ```
 
-`--preempt` 保留初始负载采样、历史耗时和四核分配，关闭运行中换核。脚本用 `chrt -r 99` 执行手柄和两包联合构建的 `cmake --build`。Ninja 及其启动的消息生成、编译、链接任务都使用 `SCHED_RR` 优先级 99。这样即使大核忙于编译，Ninja 仍能及时派发后续任务。配置、colcon 安装和最终运行的 SDK 不会被脚本提升优先级。
+使用 `--preempt` 时，脚本在构建前用 `chrt -r <优先级> /bin/true` 按 99、80、79、50 的顺序探测，选中第一个可用档位并打印结果。手柄和两包联合构建的 `cmake --build` 共用同一档。Ninja 和它启动的消息生成、编译、链接任务继承该优先级。配置、colcon 安装和最终运行的 SDK 不会被脚本提升优先级。
+
+成功选档后保留初始负载采样、历史耗时和四核分配，关闭运行中换核。若没有 `chrt` 或四档均不可用，脚本不提升优先级，回到默认的动态调度模式继续构建。脚本不请求 sudo，不更改系统权限。选档只在构建前执行一次，编译错误会直接返回，不会换档重编。
 
 切换模式可以复用原构建目录，已完成的对象不会因优先级变化而重新编译。对比全量耗时需要分别指定新的空输出目录。
 
-脚本先用当前账号执行 `chrt -r 99 /bin/true`。该检查失败时直接退出，脚本不请求 sudo，不给文件设置权限。若普通用户无法使用实时优先级 99，请继续使用默认模式，或让设备管理员评估该账号的实时权限。
-
-实时优先级 99 可以让同核的后台任务长时间得不到 CPU，尤其在 `/proc/sys/kernel/sched_rt_runtime_us` 为 `-1` 时。请勿在运行控制、采集等有时限要求的任务时使用。[Linux 调度策略](https://man7.org/linux/man-pages/man7/sched.7.html) · [实时任务限流](https://docs.kernel.org/scheduler/sched-rt-group.html)
+实时调度可以让同核的后台任务长时间得不到 CPU，尤其在 `/proc/sys/kernel/sched_rt_runtime_us` 为 `-1` 时。请勿在运行控制、采集等有时限要求的任务时使用。[Linux 调度策略](https://man7.org/linux/man-pages/man7/sched.7.html) · [实时任务限流](https://docs.kernel.org/scheduler/sched-rt-group.html)
 
 ### 四个大核怎样分工
 

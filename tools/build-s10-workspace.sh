@@ -6,7 +6,7 @@ usage() {
     printf 'Usage: %s [--realtime | --preempt] [--packages-up-to s10_sdk_deploy] [--cmake-args CMAKE_OPTIONS...]\n' "$0"
     printf '       %s OUTPUT [--realtime | --preempt] [CMAKE_OPTIONS...]\n' "$0"
     printf '  --realtime  Adapt to measured CPU load during compilation (default).\n'
-    printf '  --preempt   Run native build steps with chrt -r 99. Use only on an idle test bench.\n'
+    printf '  --preempt   Try SCHED_RR 99, 80, 79, 50 in order, then use normal scheduling. Use only on a stopped test bench.\n'
 }
 
 fail() {
@@ -119,14 +119,25 @@ if [[ $(awk '/^Cpus_allowed_list:/{print $2}' /proc/self/status) != 4-7 ]]; then
     exec taskset -c 4,5,6,7 bash "$root/tools/build-s10-workspace.sh" "${original_args[@]}"
 fi
 build_priority=()
-unset S10_WORKSPACE_PREEMPT
+unset S10_WORKSPACE_RR_PRIORITY
 if [[ $schedule == preempt ]]; then
-    command -v chrt >/dev/null || fail '--preempt requires chrt from util-linux'
-    build_priority=(chrt -r 99)
-    "${build_priority[@]}" /bin/true ||
-        fail 'Cannot use SCHED_RR 99 as the current user. Check the real-time limit or run without --preempt.'
-    export S10_WORKSPACE_PREEMPT=1
-    echo 'S10 schedule: preempt (native builds, SCHED_RR 99, no live migrations). Keep robot control stopped.' >&2
+    # Probe the actual command. File capabilities can permit RR even with
+    # a zero rtprio limit. Never retry a failed build at a lower priority.
+    if command -v chrt >/dev/null 2>&1; then
+        for rr in 99 80 79 50; do
+            if chrt -r "$rr" /bin/true 2>/dev/null; then
+                export S10_WORKSPACE_RR_PRIORITY=$rr
+                build_priority=(chrt -r "$rr")
+                break
+            fi
+        done
+    fi
+    if (( ${#build_priority[@]} )); then
+        echo "S10 schedule: preempt (native builds, SCHED_RR $S10_WORKSPACE_RR_PRIORITY, no live migrations). Keep robot control stopped." >&2
+    else
+        schedule=realtime
+        echo 'S10 schedule: no usable RR priority. Continuing with load-aware scheduling at inherited priority.' >&2
+    fi
 else
     echo 'S10 schedule: realtime (load-aware scheduling, inherited process priority)'
 fi
