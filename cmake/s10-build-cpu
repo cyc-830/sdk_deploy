@@ -29,23 +29,28 @@ fi
 
 slot_order=(0 1 2 3 4 5 6 7)
 adaptive=false
-if [[ -n ${S10_WORKSPACE_BUSY_CORE_SHARE:-} && -f $slots/task-roles.tsv ]]; then
+timings=${S10_WORKSPACE_CPU_TIMES:-}
+if [[ -n $timings && -s $timings/plan.tsv ]]; then
   adaptive=true
-  allocation=
-  while IFS=$'\t' read -r target role; do
-    if [[ $target == "$object" ]]; then allocation=$role; break; fi
-  done < "$slots/task-roles.tsv"
-  case $allocation in
-    fast) slot_order=(0 1 2) ;;
-    busy) slot_order=(3) ;;
-    *) slot_order=(3 0 1 2) ;;
-  esac
+  slot_order=(3 2 1 0)
+  while IFS=$'\t' read -r target preferred estimate; do
+    if [[ $target == "$object" ]]; then
+      slot_order=("$preferred")
+      if [[ -n ${S10_WORKSPACE_WATCHER:-} ]]; then
+        export S10_CPU_SLOT=$preferred S10_CPU_COST_MS=$estimate
+      fi
+      break
+    fi
+  done < "$timings/plan.tsv"
 fi
 
 while true; do
   for slot in "${slot_order[@]}"; do
     exec {fd}>"$slots/slot-$slot"
     if flock -n "$fd"; then
+      if [[ $adaptive == true && -f $timings/mapping ]]; then
+        read -r -a cores < "$timings/mapping"
+      fi
       cpu=${cores[slot % 4]}
       if [[ -z $object ]]; then exec taskset -c "$cpu" "$@"; fi
       # Time the compiler and its children without capturing their diagnostics.
@@ -57,6 +62,10 @@ while true; do
         user=${user/,/.}
         system=${system/,/.}
         printf '%s\t%d\n' "$object" "$((10#${user/./} + 10#${system/./}))" >> "$S10_WORKSPACE_CPU_TIMES/slot-$slot.tsv"
+      fi
+      if [[ -n ${S10_CPU_SLOT:-} && -p $timings/events ]]; then
+        exec {fd}>&-
+        printf 'done\n' >> "$timings/events"
       fi
       exit "$result"
     fi
