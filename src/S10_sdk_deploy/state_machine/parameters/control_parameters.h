@@ -10,7 +10,7 @@
  */
 #pragma once
 
-#include <Eigen/Core>
+#include "common_types.h"
 #include <cstdlib>
 #include <iostream>
 #include <string>

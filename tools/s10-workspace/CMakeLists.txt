@@ -5,6 +5,15 @@ if(NOT DEFINED SDK_SOURCE OR NOT DEFINED SDK_OUTPUT)
 endif()
 # Let targets found while configuring one package be visible to its sibling.
 set(CMAKE_FIND_PACKAGE_TARGETS_GLOBAL TRUE)
+if(NOT CMAKE_CROSSCOMPILING AND "$ENV{ROS_DISTRO}" STREQUAL "jazzy"
+   AND NOT CMAKE_FIND_PACKAGE_PREFER_CONFIG AND NOT CMAKE_MODULE_PATH)
+  # Start with the native ABI used by the message bindings. Leave custom
+  # package finders and cross toolchains in control of their own probes.
+  find_package(Python3 QUIET MODULE COMPONENTS Interpreter Development.Module)
+  if(Python3_FOUND)
+    list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/modules")
+  endif()
+endif()
 find_package(ament_cmake_core REQUIRED)
 set(original "${ament_cmake_core_DIR}/environment_hooks/ament_generate_package_environment.cmake")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")

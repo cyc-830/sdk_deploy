@@ -59,29 +59,9 @@ protected:
     }
 
 public:
-    S10Interface(const std::string &robot_name) : DdsInterface(robot_name, 16) {
-        battery_data_.resize(2 * interface::BATTERY_DATA_SIZE);
+    S10Interface(const std::string &robot_name);
 
-        float init_pos_offset[16] = 
-                            {-35, -145, 156, 0.,
-                             35, -145, 156, 0,
-                             -35, 145, -156, 0,
-                             35, 145, -156, 0};
-        float joint_dir[16] = {1, 1, -1, 1, 
-                               1, -1, 1, -1,
-                               -1, 1, -1, 1.,
-                               -1, -1, 1, -1};
-        for (int i = 0; i < dof_num_; ++i) {
-            pos_offset_[i] = init_pos_offset[i];
-            joint_dir_[i] = joint_dir[i];
-            data_updated_[i] = false;
-            joint_config_[i].dir = joint_dir_[i];
-            joint_config_[i].offset = Deg2Rad(pos_offset_[i]);
-        }
-    }
-
-    ~S10Interface() {
-    }
+    ~S10Interface();
 
     virtual void Start() {
         time_stamp_ = GetTimestampMs();

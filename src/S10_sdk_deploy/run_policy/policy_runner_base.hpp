@@ -12,6 +12,8 @@
 #pragma once
 
 #include "common_types.h"
+#include "basic_function.hpp"
+#include "onnxruntime_cxx_api.h"
 #include <string>
 
 using namespace types;

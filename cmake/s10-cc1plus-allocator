@@ -8,7 +8,7 @@ case "${1##*/}" in
         if [ -n "${S10_CPU_SLOT:-}" ]; then
             # Register this exact frontend, including its kernel start time.
             read -r stat < /proc/self/stat
-            printf '%s %s\n' "$S10_CPU_COST_MS" "$stat" > "$S10_WORKSPACE_CPU_TIMES/active-$S10_CPU_SLOT"
+            printf '%s %s\n' "$S10_CPU_PLAN" "$stat" > "$S10_WORKSPACE_CPU_TIMES/active-$S10_CPU_SLOT"
         fi
         if [ "$allocator" != - ]; then
             export LD_PRELOAD="$allocator${LD_PRELOAD:+:$LD_PRELOAD}"

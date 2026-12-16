@@ -19,7 +19,7 @@ set(_s10_nested_slot FALSE)
 if("$ENV{S10_PARENT_BIG4_MASK}" STREQUAL "4-7" AND _s10_mask MATCHES "[ \t](5-7|4,6-7|4-5,7|4-6)$")
   set(_s10_nested_slot TRUE)
 endif()
-if(PROJECT_NAME STREQUAL "s10_sdk_deploy" AND "$ENV{S10_PARENT_BIG4_MASK}" STREQUAL "4-7"
+if((PROJECT_NAME STREQUAL "s10_sdk_deploy" OR DEFINED SDK_OUTPUT) AND "$ENV{S10_PARENT_BIG4_MASK}" STREQUAL "4-7"
    AND _s10_mask MATCHES "[ \t][4-7]$")
   set(_s10_nested_slot TRUE)
 endif()

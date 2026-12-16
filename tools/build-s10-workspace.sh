@@ -204,18 +204,62 @@ case $monitor_hz in
 esac
 unset S10_WORKSPACE_SPEEDS S10_WORKSPACE_WATCHER
 balancer="$root/tools/s10-workspace/cpu-balance.pl"
+# The launcher already runs Bash. On RK3588 a short /proc probe avoids
+# starting a second Perl interpreter just to collect two sets of counters.
+s10_sample_cores() {
+    # This runs in process substitution. Keep sampling off the measured cores.
+    taskset -pc 0-3 "$BASHPID" >/dev/null 2>&1 || :
+    local cpu a b c d e f run rest pass start end elapsed free i peer
+    local -a snapshot=() before=() after=() available=() order=(5 6 7 4)
+    start=$EPOCHREALTIME
+    snapshot[0]=$(</proc/schedstat)
+    sleep 0.020
+    end=$EPOCHREALTIME
+    snapshot[1]=$(</proc/schedstat)
+    elapsed=$(( (${end/./} - ${start/./}) * 1000 ))
+    for pass in 0 1; do
+        while read -r cpu a b c d e f run rest; do
+            [[ $cpu == cpu[4-7] && $run =~ ^[0-9]+$ ]] || continue
+            if (( pass == 0 )); then before[${cpu#cpu}]=$run; else after[${cpu#cpu}]=$run; fi
+        done <<< "${snapshot[pass]}"
+    done
+    (( elapsed > 0 && ${#before[@]} == 4 && ${#after[@]} == 4 )) || return 1
+    for cpu in 4 5 6 7; do
+        free=$((100 - (100 * (after[cpu] - before[cpu]) + elapsed / 2) / elapsed))
+        available[cpu]=$(( free < 0 ? 0 : free > 100 ? 100 : free ))
+    done
+    # Stable descending sort keeps the same tie order as the monitor.
+    for i in 1 2 3; do
+        cpu=${order[i]}
+        for ((peer=i; peer>0 && available[order[peer-1]]<available[cpu]; --peer)); do
+            order[peer]=${order[peer-1]}
+        done
+        order[peer]=$cpu
+    done
+    printf '%s|%s\n' "${order[*]}" "${available[*]}"
+}
+sample_us=0
 if [[ ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
-    if IFS='|' read -r -t 0.070 order speeds < <(perl "$balancer" --sample); then
+    sample_start=$EPOCHREALTIME
+    if IFS='|' read -r -t 0.060 order speeds < <(
+        if [[ ! -r /proc/schedstat ]] || ! s10_sample_cores; then
+            taskset -c 0-3 perl "$balancer" --sample 2>/dev/null || perl "$balancer" --sample
+        fi
+    ); then
         cpu_order=$order
         export S10_WORKSPACE_SPEEDS="$speeds"
         printf 'S10 CPU 4-7 available (%%): %s\n' "$speeds"
     else
-        echo 'S10 load sample unavailable. Using the fixed four-core order.' >&2
+        # A delayed startup sample must not disable live measurements.
+        export S10_WORKSPACE_SPEEDS="100 100 100 100"
+        echo 'S10 initial sample unavailable. Starting with equal CPU weights.' >&2
     fi
+    sample_end=$EPOCHREALTIME
+    sample_us=$(( ${sample_end/./} - ${sample_start/./} ))
     printf 'S10 big-core dispatch order: %s (4 jobs)\n' "$cpu_order"
 fi
 export S10_WORKSPACE_CPU_ORDER="$cpu_order"
-read -r early_cpu configure_a configure_b configure_c <<< "$cpu_order"
+read -r configure_cpu early_cpu install_cpu _ <<< "$cpu_order"
 
 run_gamepad() {
     taskset -c "$early_cpu" bash "$root/tools/s10-parallel/gamepad.bash" \
@@ -231,6 +275,7 @@ run_colcon() {
 }
 
 worker=
+early_worker=
 unset S10_WORKSPACE_INSTALL_GATE
 if [[ ! -f $out/build/build.ninja ]]; then
     cmake "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" -P "$root/tools/s10-workspace/prepare-install.cmake"
@@ -242,22 +287,31 @@ if [[ ! -f $out/build/build.ninja ]]; then
     finish() {
         local status=$?
         flock -u 8
+        if [[ -n $early_worker ]]; then wait "$early_worker" || true; fi
         if [[ -n $worker ]]; then wait "$worker" || true; fi
         rm -f -- "$S10_WORKSPACE_INSTALL_GATE"/{ready,complete,lock}
         rmdir -- "$S10_WORKSPACE_INSTALL_GATE"
         return "$status"
     }
     trap finish EXIT
-    (exec 8>&-; run_gamepad && run_colcon taskset -c "$early_cpu") &
+    # Preparing the colcon wrappers needs neither the gamepad archive nor the
+    # generated headers. The gate above still blocks installation until success.
+    (exec 8>&-; run_gamepad) &
+    early_worker=$!
+    (exec 8>&-; run_colcon taskset -c "$install_cpu") &
 else
     run_gamepad &
 fi
 worker=$!
 status=0
-env S10_PARENT_BIG4_MASK=4-7 taskset -c "$configure_a,$configure_b,$configure_c" cmake -S "$root/tools/s10-workspace" \
+# The isolated cores do not balance processes. The serial configure goes to
+# the fastest sampled core, with the early build and installer on separate cores.
+env S10_PARENT_BIG4_MASK=4-7 taskset -c "$configure_cpu" cmake -S "$root/tools/s10-workspace" \
     -B "$out/build" -G Ninja "${args[@]}" "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" || status=$?
 if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
     if (( status )); then exit "$status"; fi
+    wait "$early_worker" || { cat "$out/early.log" >&2; exit 1; }
+    early_worker=
     # The installer sleeps on the kernel lock before the four compile jobs start.
     while [[ ! -e $S10_WORKSPACE_INSTALL_GATE/ready ]]; do
         if ! kill -0 "$worker" 2>/dev/null; then
@@ -272,11 +326,15 @@ else
     wait "$worker" || { cat "$out/early.log" >&2; exit 1; }
     if (( status )); then exit "$status"; fi
 fi
+plan_start=$EPOCHREALTIME
 task_times=${S10_TASK_TIMES_FILE:-$root/build/s10-task-times.tsv}
 mkdir -p -- "$(dirname -- "$task_times")"
 export S10_WORKSPACE_CPU_TIMES
 S10_WORKSPACE_CPU_TIMES=$(mktemp -d "$out/build/.s10-task-times.XXXXXXXX")
-taskset -c "$early_cpu" perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja" "$task_times"
+taskset -c "$configure_cpu" perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja" "$task_times"
+plan_end=$EPOCHREALTIME
+plan_us=$(( ${plan_end/./} - ${plan_start/./} ))
+printf 'S10 dispatch time (us): sample=%d plan=%d total=%d\n' "$sample_us" "$plan_us" "$((sample_us + plan_us))"
 if [[ $monitor_hz != 0 && -s $S10_WORKSPACE_CPU_TIMES/plan.tsv ]]; then
     mkfifo "$S10_WORKSPACE_CPU_TIMES/events"
     exec 6<>"$S10_WORKSPACE_CPU_TIMES/events"
@@ -296,15 +354,15 @@ if [[ -n ${S10_WORKSPACE_WATCHER:-} ]]; then
     exec 6>&-
     unset S10_WORKSPACE_WATCHER
 fi
+for launch in "$S10_WORKSPACE_CPU_TIMES"/start-*.tsv; do
+    [[ -s $launch ]] || continue
+    IFS=$'\t' read -r target plan cpu wait_us < "$launch"
+    printf 'S10 dispatch plan=%s CPU=%s wait_us=%s %s\n' "$plan" "$cpu" "$wait_us" "$target"
+done
 if (( status )); then
     rm -rf -- "$S10_WORKSPACE_CPU_TIMES"
     exit "$status"
 fi
-(
-    flock -x 7
-    perl "$root/tools/s10-workspace/cold-costs.pl" --record "$out/build/.ninja_log" "$task_times"
-) 7>"$task_times.lock"
-rm -rf -- "$S10_WORKSPACE_CPU_TIMES"
 if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
     touch "$S10_WORKSPACE_INSTALL_GATE/complete"
     flock -u 8
@@ -312,3 +370,8 @@ if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
 else
     run_colcon
 fi
+(
+    flock -x 7
+    perl "$root/tools/s10-workspace/cold-costs.pl" --record "$out/build/.ninja_log" "$task_times"
+) 7>"$task_times.lock"
+rm -rf -- "$S10_WORKSPACE_CPU_TIMES"

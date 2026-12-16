@@ -3,6 +3,7 @@ use warnings;
 use Fcntl qw(:flock);
 use Time::HiRes qw(clock_gettime CLOCK_MONOTONIC sleep);
 use List::Util qw(max min);
+my $ticks;
 
 sub now { clock_gettime(CLOCK_MONOTONIC) }
 
@@ -16,12 +17,14 @@ sub sample {
         }
     }
     return { time => now(), busy => \%busy } if keys(%busy) == 4;
+    require POSIX;
+    $ticks //= POSIX::sysconf(POSIX::_SC_CLK_TCK());
     open my $stat, '<', '/proc/stat' or die "Cannot sample CPU load: $!";
     while (<$stat>) {
         next unless /^cpu([4-7]) /;
         my @jiffies = split;
         $busy{$1} = ($jiffies[1] + $jiffies[2] + $jiffies[3] +
-                     $jiffies[6] + $jiffies[7] + $jiffies[8]) / 100;
+                     $jiffies[6] + $jiffies[7] + $jiffies[8]) / $ticks;
     }
     return { time => now(), busy => \%busy };
 }
@@ -36,7 +39,9 @@ if ($ARGV[0] eq '--sample') {
     # Yield once so the process startup is accounted before the sample.
     sleep 0.001;
     my $start = sample();
-    sleep 0.040;
+    # Keep the initial probe off the isolated compiler cores and short
+    # enough to leave room for reading and annotating the Ninja graph.
+    sleep 0.020;
     my $end = sample();
     my %speed = map { $_ => int(100 * free_share($start, $end, $_) + 0.5) } 4..7;
     my @order = sort { $speed{$b} <=> $speed{$a} } (5, 6, 7, 4);
@@ -49,6 +54,16 @@ my $dir = $ENV{S10_WORKSPACE_CPU_TIMES};
 my @cpu = split ' ', $ENV{S10_WORKSPACE_CPU_ORDER};
 my %speed;
 @speed{4..7} = map { $_ / 100 } split ' ', $ENV{S10_WORKSPACE_SPEEDS};
+my (%phase, %name, %budget);
+open my $plan, '<', "$dir/plan.tsv" or die "$dir/plan.tsv: $!";
+while (<$plan>) {
+    chomp;
+    my ($target, $slot, $total, $front) = split /\t/;
+    ($name{$slot} = $target) =~ s{.*/}{};
+    $budget{$slot} = $total / 1000;
+    $phase{$slot} = max(0, $total - $front) / 1000;
+}
+close $plan;
 my $period = 1 / $hz;
 my $started = now();
 $| = 1;
@@ -64,7 +79,8 @@ sub frontend {
     open my $file, '<', "$dir/active-$slot" or return;
     my $line = <$file>;
     return unless defined $line;
-    my ($cost, $pid, @registered) = split ' ', $line;
+    my ($id, $pid, @registered) = split ' ', $line;
+    return unless defined $id && exists $budget{$id};
     return unless @registered >= 21 && $pid =~ /^\d+$/;
     open my $stat, '<', "/proc/$pid/stat" or return;
     my @current = split ' ', scalar(<$stat> // '');
@@ -74,7 +90,12 @@ sub frontend {
     my ($ns) = split ' ', scalar(<$sched> // '');
     return unless defined $ns;
     my $elapsed = $ns / 1e9;
-    return { pid => $pid, ran => $elapsed, left => max(0, $cost / 1000 - $elapsed) };
+    # Only cc1plus is movable. Its driver and assembler have their own
+    # CPU budget. Keep that tail even if the frontend overruns its estimate.
+    my $tail = $phase{$id};
+    my $remaining = max(0, $budget{$id} - $tail - $elapsed);
+    return { pid => $pid, ran => $elapsed, front => $remaining,
+             name => $name{$id}, tail => $tail, left => $remaining + $tail };
 }
 
 sub move_job {
@@ -114,7 +135,10 @@ while (getppid() == $parent) {
             # For a running job measure its delivered share directly. Total CPU
             # occupancy includes the build itself and cannot tell us this.
             my $delta = $jobs{$slot}{ran} - $last->{ran};
-            $speed{$core} = min(1, max(0, $delta / ($after->{time} - $before->{time})));
+            my $share = min(1, max(0, $delta / ($after->{time} - $before->{time})));
+            # Account for sampling jitter without carrying a previous job's rate.
+            $speed{$core} = ($observed{$slot} // 0) == $jobs{$slot}{pid}
+                ? 0.7 * $share + 0.3 * $speed{$core} : $share;
             $observed{$slot} = $jobs{$slot}{pid};
             # One slow interval may just be CPU accounting lag on an isolated
             # core. Keep a recently released slot from triggering a false move.
@@ -134,25 +158,40 @@ while (getppid() == $parent) {
         $before = $after;
         $next_tick = $after->{time} + $period;
     }
-    next unless %jobs && now() >= $cooldown;
+    next unless %jobs;
 
     my @rate = map { max(0.05, $speed{$_}) } @cpu;
     my @finish = map { $jobs{$_} ? $jobs{$_}{left} / $rate[$_] : 0 } 0..3;
+    if ($tick) {
+        for my $i (sort keys %jobs) {
+            next unless ($observed{$i} // 0) == $jobs{$i}{pid};
+            printf "%.2fs CPU %d %s ran=%.3f front_left=%.3f tail=%.3f share=%.2f eta=%.2f\n",
+                now() - $started, $cpu[$i], $jobs{$i}{name}, $jobs{$i}{ran},
+                $jobs{$i}{front}, $jobs{$i}{tail}, $rate[$i], $finish[$i];
+        }
+    }
+    next if now() < $cooldown;
     my $current = max(@finish);
     my ($from, $to, $best) = (undef, undef, $current);
     for my $i (sort keys %jobs) {
         # A newly started job cannot inherit the measured speed of the
         # generator that occupied its slot during the previous interval.
         next unless ($observed{$i} // 0) == $jobs{$i}{pid};
+        next if $jobs{$i}{front} < 0.5;
         for my $j (0..3) {
             next unless $free{$j} || $jobs{$j};
             next if $jobs{$j} && ($observed{$j} // 0) != $jobs{$j}{pid};
+            # Let an almost-finished peer release its slot instead of slowing
+            # its final stage down with an unnecessary two-way swap.
+            next if $jobs{$j} && $jobs{$j}{front} < 0.5;
             next if $rate[$j] - $rate[$i] < 0.25;
             next if $free{$j} && ($constrained{$i} // 0) < 2;
             my @trial = @finish;
             $trial[$j] = $jobs{$i}{left} / $rate[$j];
             $trial[$i] = $jobs{$j} ? $jobs{$j}{left} / $rate[$i] : 0;
-            my $latest = max(@trial);
+            # A swap moves two working sets. Charge a conservative
+            # fraction of a second before applying the existing gain gate.
+            my $latest = max(@trial) + ($jobs{$j} ? 0.10 : 0.05);
             ($from, $to, $best) = ($i, $j, $latest) if $latest < $best;
         }
     }
