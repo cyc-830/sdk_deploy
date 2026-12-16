@@ -1,16 +1,10 @@
-#include "s10_shared_registration.hpp"
-#include "s10_statistics_registration.inc"
-#include "s10_sensor_subscriptions.h"
+#include "dds_interface.hpp"
 
-namespace interface {
-rclcpp::Subscription<drdds::msg::ImuData>::SharedPtr SubscribeImu(
-    rclcpp::Node& node, DdsInterface* receiver, void (DdsInterface::*callback)(drdds::msg::ImuData::SharedPtr)) {
-    return s10_registration::Subscribe<drdds::msg::ImuData>(node, "/IMU_DATA", rclcpp::QoS(10).best_effort(),
-        std::bind(callback, receiver, std::placeholders::_1));
-}
-rclcpp::Subscription<drdds::msg::BatteryData>::SharedPtr SubscribeBattery(
-    rclcpp::Node& node, DdsInterface* receiver, void (DdsInterface::*callback)(drdds::msg::BatteryData::SharedPtr)) {
-    return s10_registration::Subscribe<drdds::msg::BatteryData>(node, "/BATTERY_DATA", 10,
-        std::bind(callback, receiver, std::placeholders::_1));
-}
+void DdsInterface::SubscribeSensors() {
+    imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>(
+        "/IMU_DATA", rclcpp::QoS(10).best_effort(),
+        std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
+    health_data_sub_ = node_->create_subscription<drdds::msg::BatteryData>(
+        "/BATTERY_DATA", 10,
+        std::bind(&DdsInterface::HandlerHealth, this, std::placeholders::_1));
 }

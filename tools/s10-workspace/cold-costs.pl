@@ -1,20 +1,7 @@
 use strict;
 use warnings;
 use Fcntl qw(O_CREAT O_EXCL O_WRONLY);
-
-sub read_costs {
-    my ($path) = @_;
-    my %costs;
-    return %costs unless -f $path;
-    open my $file, '<', $path or die "$path: $!";
-    while (<$file>) {
-        chomp;
-        my ($target, $ms) = split /\t/, $_, 2;
-        $costs{$target} = $ms if defined $ms && $ms =~ /^[1-9][0-9]*$/;
-    }
-    close $file or die "$path: $!";
-    return %costs;
-}
+use Digest::SHA qw(sha1_hex);
 
 sub write_file {
     my ($path, $contents) = @_;
@@ -36,66 +23,155 @@ sub write_file {
 my $record = @ARGV && $ARGV[0] eq '--record' && shift;
 my ($input, $history) = @ARGV;
 die "expected a Ninja manifest or log and a timing history path\n" unless defined $history;
-my %costs = read_costs($history);
 my $build_dir = $input =~ m{/} ? ($input =~ s{/[^/]+$}{}r) : '.';
+my $dir = $ENV{S10_WORKSPACE_CPU_TIMES};
+my $path = "$build_dir/build.ninja";
+open my $manifest, '<', $path or die "$path: $!";
+my $graph = do { local $/; <$manifest> };
+close $manifest or die "$path: $!";
+
+# Bump the profile when the composition of the long jobs changes without
+# renaming the objects. Don't reuse older wall times as compiler CPU times.
+my @profile = ('s10-control-v1', $graph =~ /^  (?:FLAGS|DEFINES) = (.*)$/mg);
+s{ -wrapper \S*/s10-cc1plus-allocator,(?:\S*/)?}{ -wrapper } for @profile;
+if (open my $cache, '<', "$build_dir/CMakeCache.txt") {
+    while (<$cache>) {
+        push @profile, $_ if /^CMAKE_(?:C|CXX)_COMPILER:|^CMAKE_BUILD_TYPE:/;
+    }
+}
+my $header = "# s10-task-times-v2\t" . sha1_hex(join "\n", @profile) . "\n";
+my (%costs, %front);
+if (-f $history) {
+    open my $file, '<', $history or die "$history: $!";
+    if ((<$file> // '') eq $header) {
+        while (<$file>) {
+            chomp;
+            my ($target, $ms, $cc1) = split /\t/;
+            next unless defined $ms && $ms =~ /^[1-9][0-9]*$/;
+            $costs{$target} = $ms;
+            $front{$target} = $cc1 if defined $cc1 && $cc1 =~ /^[1-9][0-9]*$/ && $cc1 <= $ms;
+        }
+    } elsif (!$record) {
+        print "S10 timing profile changed, using calibrated CPU times\n";
+    }
+    close $file or die "$history: $!";
+}
 
 if ($record) {
-    # Ninja supplies timings for generated files and links. Keep CPU measurements
-    # for compiler jobs, which are portable across runs with different occupancy.
     my %edges;
-    open my $manifest, '<', "$build_dir/build.ninja" or die "$build_dir/build.ninja: $!";
-    while (<$manifest>) {
-        $edges{$1} = 1 if /^build (\S+).*?: (\w+)(?: |$)/ && $2 ne 'phony' && substr($1, 0, 1) ne '/';
+    while ($graph =~ /^build (\S+).*?: (\w+)(?: |$)/mg) {
+        $edges{$1} = 1 if $2 ne 'phony' && substr($1, 0, 1) ne '/';
     }
-    close $manifest or die "$build_dir/build.ninja: $!";
-    %costs = map { $_ => $costs{$_} } grep { $edges{$_} } keys %costs;
+    # The log can contain past builds. Only read new generator and linker
+    # entries. A replacement or compacted log is a fresh snapshot.
     if (-f $input) {
         open my $log, '<', $input or die "$input: $!";
+        if (defined $dir && open my $mark, '<', "$dir/log-start") {
+            my ($ino, $bytes) = split ' ', <$mark>;
+            my @stat = stat $log;
+            seek($log, $bytes, 0) if $ino == $stat[1] && $bytes <= $stat[7];
+        }
         while (<$log>) {
             chomp;
             my ($start, $end, undef, $target) = split /\t/;
             next unless defined $target && $start =~ /^[0-9]+$/ && $end > $start;
+            next if $target =~ /\.o$/;
             $target =~ s{^\Q$build_dir\E/}{};
-            next unless $edges{$target};
-            next if $target =~ /\.o$/ && exists $costs{$target};
-            $costs{$target} = $end - $start;
+            $costs{$target} = $end - $start if $edges{$target};
         }
         close $log or die "$input: $!";
     }
-    if (defined(my $dir = $ENV{S10_WORKSPACE_CPU_TIMES})) {
-        opendir my $entries, $dir or die "$dir: $!";
-        for my $file (grep { /^slot-[0-9]+\.tsv$/ } readdir $entries) {
-            my %measured = read_costs("$dir/$file");
-            @costs{keys %measured} = values %measured;
+    # The launcher measures the whole compiler tree. GCC -time supplies
+    # cc1plus separately, a subset of that total, never an extra charge.
+    if (defined $dir) {
+        for my $slot (0..7) {
+            next unless open my $file, '<', "$dir/slot-$slot.tsv";
+            while (<$file>) {
+                chomp;
+                my ($target, $ms) = split /\t/;
+                next unless defined $ms && $ms =~ /^[1-9][0-9]*$/ && $edges{$target};
+                $costs{$target} = $ms;
+                delete $front{$target};
+            }
         }
-        closedir $entries or die "$dir: $!";
+        if (open my $plan, '<', "$dir/plan.tsv") {
+            while (<$plan>) {
+                my ($target, $slot) = split /\t/;
+                next unless open my $timing, '<', "$dir/gcc-$slot.time";
+                while (<$timing>) {
+                    next unless /^([\d.,eE+-]+) ([\d.,eE+-]+) .*\/cc1plus /;
+                    my ($user, $sys) = ($1, $2);
+                    tr/,/./ for $user, $sys;
+                    my $ms = int(1000 * ($user + $sys) + 0.5);
+                    $front{$target} = $ms if $ms && $ms <= ($costs{$target} // 0);
+                }
+            }
+        }
     }
-    write_file($history, join '', map { "$_\t$costs{$_}\n" } sort keys %costs);
+    my @targets = sort grep { $edges{$_} } keys %costs;
+    write_file($history, $header . join('', map {
+        "$_\t$costs{$_}" . (exists $front{$_} ? "\t$front{$_}" : '') . "\n"
+    } @targets)) if @targets;
     exit;
 }
-
-open my $manifest, '<', $input or die "$input: $!";
-my $graph = do { local $/; <$manifest> };
-close $manifest or die "$input: $!";
+if (defined $dir && -f "$build_dir/.ninja_log") {
+    my @stat = stat "$build_dir/.ninja_log";
+    write_file("$dir/log-start", "$stat[1] $stat[7]\n");
+}
 $graph =~ s/^pool s10_adaptive_fast\n  depth = 3\n\n//m;
 $graph =~ s/^  (?:cold_cost_ms = .+|pool = s10_adaptive_fast)\n//mg;
 my @blocks = split /(?=^build )/m, $graph;
+# Cold CPU milliseconds on RK3588 with GCC 13.3 and typed rclcpp subscriptions.
+# The SDK entry and three typed DDS implementation files run in parallel.
+my %application_ms = (
+    'main.cpp.o'                     => 24850,
+    'unity_control_cxx.cxx.o'        => 21450,
+    's10_sensors.cpp.o'              => 23350,
+    'dds_command.cpp.o'              => 22250,
+    's10_policy_gains.cpp.o'         => 110,
+    's10_hardware.cpp.o'             => 22000,
+    's10_control_parameters.cpp.o'   => 3150,
+);
+# Per-backend defaults for Jazzy Unity builds; other graphs use the rule cost.
+my %rosidl_ms = (
+    generator_py               => 745,
+    typesupport_c              => 105,
+    typesupport_cpp            => 740,
+    typesupport_fastrtps_c     => 1420,
+    typesupport_fastrtps_cpp   => 1800,
+    typesupport_introspection_c   => 170,
+    typesupport_introspection_cpp => 1160,
+);
+# Driver and assembly CPU ms from a cold full build of this profile.
+my %tail_ms = (
+    's10_hardware.cpp.o'             => 275,
+    'unity_control_cxx.cxx.o'        => 280,
+    'main.cpp.o'                     => 220,
+    's10_sensors.cpp.o'              => 330,
+    'dds_command.cpp.o'              => 325,
+);
 my %long;
 for my $block (@blocks) {
     next unless $block =~ /^build (\S+).*?: (\w+)(?: |$)/;
     my ($target, $rule) = ($1, $2);
     next if $rule eq 'phony';
     my $default = 100;
-    if ($target =~ m{(?:s10_policy_template|rl_deploy)\.dir/(?:main\.cpp|.*s10_sensors\.cpp|Unity/unity_control_cxx\.cxx)\.o$}) {
-        $default = 20000;
-    } elsif ($target =~ m{(?:s10_policy_template|rl_deploy)\.dir/(?:.*s10_hardware\.cpp|.*dds_command_subscriptions\.cpp)\.o$}) {
-        $default = 15700;
+    if ($target =~ m{(?:s10_control|rl_deploy)\.dir/(?:.*/)?([^/]+\.o)$} && exists $application_ms{$1}) {
+        $default = $application_ms{$1};
+    } elsif ($target =~ m{drdds__rosidl_(\w+)\.dir/Unity/unity_0_.*\.o$} && exists $rosidl_ms{$1}) {
+        $default = $rosidl_ms{$1};
+    } elsif ($target =~ m{drdds__rosidl_generator_c\.dir/Unity/unity_([01])_c\.c\.o$}) {
+        $default = $1 ? 195 : 415;
+    } elsif ($target =~ m{drdds__rosidl_generator_c\.dir/.+\.c\.o$}) {
+        $default = 100;
+    } elsif ($target =~ m{drdds_s__rosidl_typesupport_.*\.c\.o$}) {
+        $default = 295;
     } elsif ($rule =~ /^CXX_COMPILER/) {
         $default = 1200;
     } elsif ($rule =~ /^C_COMPILER/) {
         $default = 400;
     } elsif ($rule =~ /LIBRARY_LINKER|EXECUTABLE_LINKER/) {
-        $default = 200;
+        $default = $target =~ /^drdds\// ? 75 : 125;
     } elsif ($target =~ /egg-info/) {
         $default = 700;
     }
@@ -113,7 +189,9 @@ if (exists $ENV{S10_WORKSPACE_SPEEDS} && -d "$build_dir/.s10-cpu-slots") {
     for my $slot (0 .. 3) {
         last unless defined $longest[$slot];
         my $target = $longest[$slot];
-        push @plan, "$target\t$slot\t$long{$target}\n";
+        my ($file) = $target =~ m{([^/]+)$};
+        my $cc1 = $front{$target} // ($long{$target} - ($tail_ms{$file} // 0));
+        push @plan, "$target\t$slot\t$long{$target}\t$cc1\n";
         printf "S10 task CPU %d %5d ms %s\n", $cores[$slot], $long{$target}, $target;
     }
     write_file("$ENV{S10_WORKSPACE_CPU_TIMES}/plan.tsv", join '', @plan);

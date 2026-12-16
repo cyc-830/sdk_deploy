@@ -14,7 +14,7 @@
 #include <atomic>
 #include <memory>
 
-namespace rclcpp { class Node; }
+#include <rclcpp/node.hpp>
 using namespace types;
 
 namespace interface{
@@ -29,7 +29,12 @@ public:
      * @param  robot_name       robot name
      * @param  dof_num          The number of degrees of freedom of the robot.
      */
-    RobotInterface(const std::string& robot_name, int dof_num);
+    RobotInterface(const std::string& robot_name, int dof_num)
+        : robot_name_(robot_name), dof_num_(dof_num) {
+        start_flag_ = true;
+        joint_cmd_ = Eigen::Matrix<float, Eigen::Dynamic, 5>::Zero(dof_num_, 5);
+        node_ = std::make_shared<rclcpp::Node>("rl_deploy");
+    }
     virtual ~RobotInterface(){};
 
     std::string robot_name_;

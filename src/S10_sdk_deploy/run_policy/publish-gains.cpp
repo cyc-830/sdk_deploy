@@ -41,7 +41,8 @@ static void name_in_work(char *out, size_t capacity, const char *name)
 }
 int main(int argc, char **argv)
 {
-    if (argc != 6) fail("usage: publish-gains OBJCOPY TEMPLATE GNU-NOTE GAINS OUTPUT");
+    const bool refresh = argc == 7 && !strcmp(argv[6], "--if-linked");
+    if (argc != 6 && !refresh) fail("usage: publish-gains OBJCOPY TEMPLATE GNU-NOTE GAINS OUTPUT [--if-linked]");
     static_assert(sizeof(float) == 4 && __STDC_IEC_559__, "IEEE 754 binary32 required");
     const uint16_t endian = 1;
     if (*(const uint8_t *)&endian != 1) fail("expected a little-endian native host");
@@ -56,6 +57,8 @@ int main(int argc, char **argv)
         }
     }
     if (fscanf(f, "%7s", key) != EOF || ferror(f) || fclose(f)) fail("unexpected parameter data");
+    // On a clean build the link step publishes the initial image.
+    if (refresh && access(argv[2], F_OK) != 0 && errno == ENOENT) return 0;
     unsigned char note[36], material[sizeof note + sizeof gains];
     Elf32_Nhdr hdr;
     f = fopen(argv[3], "rb");

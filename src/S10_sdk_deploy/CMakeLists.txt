@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.10)
 if(CMAKE_GENERATOR STREQUAL "Ninja")
   include("${CMAKE_CURRENT_LIST_DIR}/../../cmake/s10-toolchain/S10BundledTools.cmake" OPTIONAL)
 endif()
-project(s10_sdk_deploy LANGUAGES CXX)
+project(s10_sdk_deploy LANGUAGES C CXX)
 
 # 设置C++标准
 set(CMAKE_CXX_STANDARD 17)
@@ -79,43 +79,72 @@ else()
   add_subdirectory(interface)
 endif()
 
+# For downstream hardware adapters that only need the base class.
+add_library(s10_robot_interface INTERFACE)
+target_compile_features(s10_robot_interface INTERFACE cxx_std_17)
+target_include_directories(s10_robot_interface INTERFACE
+  "${CMAKE_CURRENT_SOURCE_DIR}/interface/robot"
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/types"
+  "${THIRD_PARTY}/eigen")
+target_link_libraries(s10_robot_interface INTERFACE rclcpp::rclcpp)
+
 file(GLOB_RECURSE STATE_MACHINE_SRC "state_machine/*.c*")
 
-add_executable(s10_policy_template
-  main.cpp
+set(s10_parameters "${CMAKE_CURRENT_SOURCE_DIR}/state_machine/parameters/s10_control_parameters.cpp")
+list(REMOVE_ITEM STATE_MACHINE_SRC "${s10_parameters}")
+set(s10_control_sources
+  "${s10_parameters}"
   interface/robot/hardware/s10_hardware.cpp
   interface/robot/hardware/s10_sensors.cpp
   interface/dds_command.cpp
+)
+# Keep a reusable target for downstream clients. Make waits for all linked
+# libraries before compiling the first application source, so for Make only
+# compile these sources in the same target as main.cpp.
+add_library(s10_control STATIC EXCLUDE_FROM_ALL ${s10_control_sources})
+ament_target_dependencies(s10_control rclcpp std_msgs drdds)
+target_link_libraries(s10_control s10_robot_interface)
+target_include_directories(s10_control PUBLIC
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/utils"
+  "${CMAKE_CURRENT_SOURCE_DIR}/interface/user_command")
+
+add_executable(rl_deploy
+  main.cpp
   ${STATE_MACHINE_SRC}
   run_policy/s10_policy_gains.cpp
 )
 
-option(S10_LIBSTDCXX_VARIANT_SWITCH "Use the GCC 13.3 switch for the 20 Jazzy callback forms" OFF)
-if(S10_LIBSTDCXX_VARIANT_SWITCH)
-  include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/s10-toolchain/S10VariantDispatch.cmake")
-  s10_use_variant_switch(s10_policy_template)
+# The publisher fills the gain section after linking. Keep the externally visible
+# definition out of the translation unit that reads it, even with global Unity.
+set_source_files_properties(run_policy/s10_policy_gains.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
+if(CMAKE_GENERATOR STREQUAL "Unix Makefiles")
+  target_sources(rl_deploy PRIVATE ${s10_control_sources})
+  set(s10_control_target rl_deploy)
+else()
+  target_link_libraries(rl_deploy s10_control)
+  set(s10_control_target s10_control)
 endif()
 
-if(_s10_slots AND CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
+if(_s10_slots AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
    AND NOT DEFINED CMAKE_UNITY_BUILD)
-  # Compile the two command factories without the robot's Eigen state types.
-  # The hardware and command consumers share those state types.
-  target_compile_definitions(s10_policy_template PRIVATE S10_SEPARATE_COMMAND_ENDPOINTS)
-  target_sources(s10_policy_template PRIVATE interface/dds_command_subscriptions.cpp)
-  set_target_properties(s10_policy_template PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
-  set_source_files_properties(interface/robot/hardware/s10_hardware.cpp interface/dds_command.cpp state_machine/parameters/s10_control_parameters.cpp
+  # Share Eigen parsing between hardware and control parameters. The command
+  # and sensor subscriptions retain independent compiler jobs.
+  set_target_properties(${s10_control_target} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
+  set_source_files_properties(interface/robot/hardware/s10_hardware.cpp "${s10_parameters}"
     PROPERTIES UNITY_GROUP control)
 endif()
+
 add_library(onnxruntime SHARED IMPORTED)
 set_target_properties(onnxruntime PROPERTIES IMPORTED_LOCATION "${THIRD_PARTY}/onnxruntime//${BUILD_PLATFORM}/lib/libonnxruntime.so")
 
-ament_target_dependencies(s10_policy_template
+ament_target_dependencies(rl_deploy
   rclcpp
   std_msgs
   drdds
 )
 if(BUILD_PLATFORM STREQUAL "arm")
-  target_link_libraries(s10_policy_template
+  target_link_libraries(rl_deploy
     interface
     onnxruntime
     -lpthread
@@ -125,7 +154,7 @@ if(BUILD_PLATFORM STREQUAL "arm")
     -lstdc++
   )
 else()
-  target_link_libraries(s10_policy_template
+  target_link_libraries(rl_deploy
     interface
     onnxruntime
     -lpthread
@@ -144,7 +173,7 @@ if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18 AND BUILD_PLATFORM STREQUAL "arm"
   include(CheckLinkerFlag)
   check_linker_flag(CXX "LINKER:--sort-section=name" S10_LD_CAN_SORT_BY_NAME)
   if(S10_LD_CAN_SORT_BY_NAME)
-    target_link_options(s10_policy_template PRIVATE "LINKER:--sort-section=name")
+    target_link_options(rl_deploy PRIVATE "LINKER:--sort-section=name")
   endif()
 endif()
 

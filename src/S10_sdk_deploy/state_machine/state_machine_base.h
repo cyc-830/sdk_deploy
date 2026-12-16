@@ -12,7 +12,7 @@
 #pragma once
 
 #include "state_base.h"
-#include "s10_interfaces.h"
+#include <rclcpp/executors.hpp>
 #include <rclcpp/utilities.hpp>
 #include "safe_controller.hpp"
 
@@ -110,7 +110,7 @@ public:
 
     virtual void Run() {
         run_thread_ = std::thread(&StateMachineBase::RunThread, this);
-        interface::SpinRobotNode(ri_ptr_->get_node());
+        rclcpp::spin(ri_ptr_->get_node());
 
         if (run_thread_.joinable()) 
             run_thread_.join();

@@ -3,17 +3,28 @@
 if(NOT TARGET s10_publish_policy_image)
   include("${CMAKE_CURRENT_LIST_DIR}/PolicyPublisher.cmake")
 endif()
-set_target_properties(s10_policy_template PROPERTIES OUTPUT_NAME "rl_deploy.template")
+target_compile_definitions(rl_deploy PRIVATE S10_PUBLISH_POLICY_GAINS)
+# Keep rl_deploy a real executable target for downstream target_sources and
+# target_link_libraries. Publish once after a link and refresh only the two
+# data sections on a gain-only edit. The original build ID seeds each edit.
 set(policy_note "${CMAKE_CURRENT_BINARY_DIR}/s10-template.note")
 set(policy_image "${CMAKE_CURRENT_BINARY_DIR}/rl_deploy")
-add_custom_command(OUTPUT "${policy_note}"
-  COMMAND "${CMAKE_OBJCOPY}" -O binary --only-section=.note.gnu.build-id "$<TARGET_FILE:s10_policy_template>" "${policy_note}"
-  DEPENDS s10_policy_template VERBATIM)
-add_custom_command(OUTPUT "${policy_image}"
-  COMMAND s10_publish_policy_image "${CMAKE_OBJCOPY}" "$<TARGET_FILE:s10_policy_template>"
-    "${policy_note}" "${CMAKE_CURRENT_SOURCE_DIR}/run_policy/policy.gains" "${policy_image}"
-  DEPENDS s10_publish_policy_image s10_policy_template "${policy_note}" run_policy/policy.gains VERBATIM)
-add_custom_target(s10_policy_image ALL DEPENDS "${policy_image}")
+set(policy_gains "${CMAKE_CURRENT_SOURCE_DIR}/run_policy/policy.gains")
+set(policy_stamp "${CMAKE_CURRENT_BINARY_DIR}/s10-gains.stamp")
+add_custom_command(OUTPUT "${policy_stamp}"
+  COMMAND s10_publish_policy_image "${CMAKE_OBJCOPY}" "${policy_image}" "${policy_note}"
+    "${policy_gains}" "${policy_image}" --if-linked
+  COMMAND "${CMAKE_COMMAND}" -E touch "${policy_stamp}"
+  DEPENDS s10_publish_policy_image "${policy_gains}" VERBATIM)
+add_custom_target(s10_refresh_gains DEPENDS "${policy_stamp}")
+add_dependencies(rl_deploy s10_refresh_gains)
+add_custom_command(TARGET rl_deploy POST_BUILD
+  COMMAND "${CMAKE_OBJCOPY}" -O binary --only-section=.note.gnu.build-id
+    "$<TARGET_FILE:rl_deploy>" "${policy_note}"
+  COMMAND s10_publish_policy_image "${CMAKE_OBJCOPY}" "$<TARGET_FILE:rl_deploy>"
+    "${policy_note}" "${policy_gains}" "$<TARGET_FILE:rl_deploy>"
+  VERBATIM)
+add_custom_target(s10_policy_image DEPENDS rl_deploy)
 # CMake 3.28 normally skips same-sized executables whose mtimes differ by
 # less than a second. Scope the override to this generated program.
 install(CODE [[

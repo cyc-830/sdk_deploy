@@ -15,7 +15,8 @@
 #include "drdds/msg/steer.hpp"
 #include "std_msgs/msg/string.hpp"
 #include <rclcpp/node.hpp>
-#include "s10_command_binding.hpp"
+#include <rclcpp/executors.hpp>
+#include <functional>
 
 #include <chrono>
 #include <cstring>
@@ -112,29 +113,7 @@ public:
         node_ = node;
     }
 
-    void Start() override {
-        if (!node_) {
-            std::cerr << "[DDS] Error: node not set! Call SetNode() first." << std::endl;
-            return;
-        }
-
-        // 订阅 /STEER 话题（轴指令），参考 basic_server 发出端
-        steer_sub_ = interface::SubscribeCommand<drdds::msg::Steer>(*node_,
-            "/STEER", this, &DdsCommandInterface::SteerCallback);
-
-        // 订阅 /GAMEPAD_KEY 话题（按键），参考 basic_server 发出端
-        key_sub_ = interface::SubscribeCommand<std_msgs::msg::String>(*node_,
-            "/GAMEPAD_KEY", this, &DdsCommandInterface::KeyCallback);
-
-        std::cout << "\n╔════════════════════════════════════════════════╗\n"
-                  << "║              DDS COMMAND INTERFACE              ║\n"
-                  << "╚════════════════════════════════════════════════╝\n"
-                  << "  Topics:\n"
-                  << "    /STEER      → x=Forward, y=Side, yaw=Yaw\n"
-                  << "    /GAMEPAD_KEY → key name string\n"
-                  << "  Keys: L1=Stand  L2=RL Ctrl  R1=Lie Down  R2=Damping\n"
-                  << "\n";
-    }
+    void Start() override;
 
     void Stop() override {
         if (steer_sub_) steer_sub_.reset();
@@ -150,7 +129,7 @@ public:
 };
 
 // 静态成员初始化（G20 + G12 兼容映射）
-std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
+inline std::unordered_map<std::string, KeyCode> DdsCommandInterface::keyMap = {
     {"G20_KEY_L1", KeyCode::L1},
     {"G20_KEY_L2", KeyCode::L2},
     {"G20_KEY_R1", KeyCode::R1},

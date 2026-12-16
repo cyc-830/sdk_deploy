@@ -16,7 +16,6 @@
 #include "user_command_interface.h"
 #include "json.hpp"
 #include "basic_function.hpp"
-#include "s10_observation.hpp"
 
 namespace qw {
     class RLControlState : public StateBase {
@@ -42,7 +41,13 @@ namespace qw {
             int write_idx = rbs_write_index_.load(std::memory_order_relaxed);
             RobotBasicState& buffer = rbs_[write_idx];
 
-            interface::ReadS10Observation(ri_ptr_, buffer);
+            buffer.base_rpy = ri_ptr_->GetImuRpy();
+            buffer.base_rot_mat = RpyToRm(buffer.base_rpy);
+            buffer.base_omega = ri_ptr_->GetImuOmega();
+            buffer.base_acc = ri_ptr_->GetImuAcc();
+            buffer.joint_pos = ri_ptr_->GetJointPosition();
+            buffer.joint_vel = ri_ptr_->GetJointVelocity();
+            buffer.joint_tau = ri_ptr_->GetJointTorque();
 
             // 储存
             buffer.flt_base_acc_mat.row(acc_rot_count) = buffer.base_acc.transpose();

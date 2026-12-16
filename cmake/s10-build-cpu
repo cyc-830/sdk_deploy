@@ -29,15 +29,33 @@ fi
 
 slot_order=(0 1 2 3 4 5 6 7)
 adaptive=false
+plan_id=
+fallback=()
 timings=${S10_WORKSPACE_CPU_TIMES:-}
 if [[ -n $timings && -s $timings/plan.tsv ]]; then
   adaptive=true
   slot_order=(3 2 1 0)
-  while IFS=$'\t' read -r target preferred estimate; do
+  while IFS=$'\t' read -r target preferred estimate frontend; do
     if [[ $target == "$object" ]]; then
+      plan_id=$preferred
       slot_order=("$preferred")
-      if [[ -n ${S10_WORKSPACE_WATCHER:-} ]]; then
-        export S10_CPU_SLOT=$preferred S10_CPU_COST_MS=$estimate
+      # A short ROSIDL job may still hold the preferred slot. Use a free
+      # peer within five percentage points instead of queuing behind it.
+      read -r -a speeds <<< "$S10_WORKSPACE_SPEEDS"
+      for peer in 0 1 2 3; do
+        (( peer == preferred )) && continue
+        diff=$(( speeds[cores[preferred]-4] - speeds[cores[peer]-4] ))
+        if (( diff >= -5 && diff <= 5 )); then
+          slot_order+=("$peer")
+        else
+          fallback+=("$peer")
+        fi
+      done
+      queued=$EPOCHREALTIME
+      # The GCC subprogram report separates cc1plus from assembly. Limit
+      # tracing to the planned jobs using our GNU compiler wrapper.
+      if [[ " $* " == *"/s10-cc1plus-allocator,"* ]]; then
+        set -- "$@" "-time=$timings/gcc-$preferred.time"
       fi
       break
     fi
@@ -52,6 +70,14 @@ while true; do
         read -r -a cores < "$timings/mapping"
       fi
       cpu=${cores[slot % 4]}
+      if [[ -n $plan_id ]]; then
+        launched=$EPOCHREALTIME
+        printf '%s\t%d\t%d\t%d\n' "$object" "$plan_id" "$cpu" \
+          "$(( ${launched/./} - ${queued/./} ))" > "$timings/start-$plan_id.tsv"
+        if [[ -n ${S10_WORKSPACE_WATCHER:-} ]]; then
+          export S10_CPU_SLOT=$slot S10_CPU_PLAN=$plan_id
+        fi
+      fi
       if [[ -z $object ]]; then exec taskset -c "$cpu" "$@"; fi
       # Time the compiler and its children without capturing their diagnostics.
       TIMEFORMAT='%3U %3S'
@@ -73,6 +99,16 @@ while true; do
   done
   if [[ $adaptive == false ]]; then
     exec "$@"
+  fi
+  # A peer may hold the preferred slot for a full compilation. After
+  # three short retries, accept any free slot in descending speed order.
+  # The same lock still enforces a single compiler per slot.
+  if (( ${#fallback[@]} )); then
+    now=$EPOCHREALTIME
+    if (( ${now/./} - ${queued/./} >= 60000 )); then
+      slot_order+=("${fallback[@]}")
+      fallback=()
+    fi
   fi
   sleep 0.02
 done
