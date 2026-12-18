@@ -1,4 +1,4 @@
-#include "quadruped_wheel/qw_state_machine.hpp"
+#include "quadruped_wheel/qw_controller.hpp"
 
 #ifdef USE_SIMULATION
     #define BACKWARD_HAS_DW 1

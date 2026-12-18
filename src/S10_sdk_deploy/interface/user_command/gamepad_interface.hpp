@@ -33,6 +33,7 @@
 #include "heartbeat.hpp"
 #include "json.hpp"
 #include "user_command_interface.h"
+#include "motion_state_feedback.hpp"
 
 using json = nlohmann::json;
 

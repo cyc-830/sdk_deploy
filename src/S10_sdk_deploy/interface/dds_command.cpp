@@ -1,4 +1,4 @@
-#include "dds_command_interface.hpp"
+#include "dds_command.hpp"
 
 void DdsCommandInterface::Start() {
     if (!node_) {

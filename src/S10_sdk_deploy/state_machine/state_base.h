@@ -12,7 +12,7 @@
 
 #include "common_types.h"
 #include "custom_types.h"
-#include "robot_interface.h"
+#include "robot_interface_base.h"
 #include "user_command_interface.h"
 #include "motion_state_feedback.hpp"
 #include "basic_function.hpp"

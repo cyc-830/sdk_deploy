@@ -1,10 +1,15 @@
-#include "dds_interface.hpp"
+#include "s10_sensors.hpp"
 
-void DdsInterface::SubscribeSensors() {
-    imu_data_sub_ = node_->create_subscription<drdds::msg::ImuData>(
+#include <functional>
+
+void s10_detail::SensorSubscriptions::start(
+    const rclcpp::Node::SharedPtr& node, DdsInterface* receiver,
+    void (DdsInterface::*on_imu)(drdds::msg::ImuData::SharedPtr),
+    void (DdsInterface::*on_battery)(drdds::msg::BatteryData::SharedPtr)) {
+    imu = node->create_subscription<drdds::msg::ImuData>(
         "/IMU_DATA", rclcpp::QoS(10).best_effort(),
-        std::bind(&DdsInterface::HandlerIMU, this, std::placeholders::_1));
-    health_data_sub_ = node_->create_subscription<drdds::msg::BatteryData>(
+        std::bind(on_imu, receiver, std::placeholders::_1));
+    battery = node->create_subscription<drdds::msg::BatteryData>(
         "/BATTERY_DATA", 10,
-        std::bind(&DdsInterface::HandlerHealth, this, std::placeholders::_1));
+        std::bind(on_battery, receiver, std::placeholders::_1));
 }

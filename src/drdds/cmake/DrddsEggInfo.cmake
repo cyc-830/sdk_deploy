@@ -27,6 +27,16 @@ macro(drdds_install_generated_package)
     set(_stage "${_base}/egg-sources")
     set(_stager "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DrddsStageModules.cmake")
     file(MAKE_DIRECTORY "${_stage}")
+    # Keep dpkg changes as an input without relying on the board's wall clock.
+    set(_dpkg_state "/var/lib/dpkg/status")
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18)
+      set(_dpkg_state "${CMAKE_CURRENT_BINARY_DIR}/drdds_binding_rule/dpkg-state")
+      add_custom_target(drdds_check_package_state
+        BYPRODUCTS "${_dpkg_state}"
+        COMMAND "${CMAKE_COMMAND}" "-Ddatabase=/var/lib/dpkg/status" "-Dstamp=${_dpkg_state}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/DrddsPackageState.cmake"
+        VERBATIM)
+    endif()
     string(REPLACE [=[COMMAND ${python_interpreter} setup.py egg_info
     WORKING_DIRECTORY "${build_dir}"]=] [=[COMMAND ${CMAKE_COMMAND}
       "-Dmanifest=${_manifest}" "-Dstage=${_stage}" "-Dpackage_name=${package_name}"
@@ -40,7 +50,7 @@ macro(drdds_install_generated_package)
     string(REPLACE [=[DEPENDS ${egg_dependencies}
   )]=] [=[DEPENDS ${egg_dependencies} ${_generated_py_files} "${_output_path}/__init__.py"
       "${_manifest}" "${_stager}" "${build_dir}/setup.py" "${python_interpreter}" "${_recipe}"
-      /var/lib/dpkg/status
+      "${_dpkg_state}"
     VERBATIM)
   add_custom_target(ament_cmake_python_build_${package_name}_egg ALL DEPENDS ${_egg_files})]=]
       _rules "${_rules}")

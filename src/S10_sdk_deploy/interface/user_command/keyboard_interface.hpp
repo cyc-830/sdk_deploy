@@ -2,6 +2,7 @@
 #pragma once
 
 #include "user_command_interface.h"
+#include "motion_state_feedback.hpp"
 #include "custom_types.h"
 #include <thread>
 #include <atomic>

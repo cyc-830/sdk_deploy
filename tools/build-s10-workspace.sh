@@ -259,7 +259,7 @@ if [[ ${S10_FIXED_CPU_ORDER:-0} != 1 ]]; then
     printf 'S10 big-core dispatch order: %s (4 jobs)\n' "$cpu_order"
 fi
 export S10_WORKSPACE_CPU_ORDER="$cpu_order"
-read -r configure_cpu early_cpu install_cpu _ <<< "$cpu_order"
+read -r configure_cpu early_cpu install_cpu probe_cpu <<< "$cpu_order"
 
 run_gamepad() {
     taskset -c "$early_cpu" bash "$root/tools/s10-parallel/gamepad.bash" \
@@ -274,11 +274,33 @@ run_colcon() {
         --event-handlers desktop_notification- --cmake-args "-DCMAKE_MAKE_PROGRAM=$ninja"
 }
 
+# For the default command let Ninja track CMake inputs between builds. Explicit
+# overrides may execute arbitrary CMake code, so always replay those requests.
+configure_stamp="$out/build/.s10-configure"
+configure_key=
+if [[ $explicit_output == false && ${#cmake_options[@]} == 0 &&
+      -z ${S10_ROS_SETUP:-} && -z ${CMAKE_TOOLCHAIN_FILE:-} ]]; then
+    # Include the resolved environment, not the live dispatch plan or PID.
+    configure_key=$(
+        {
+            printf '%s\0' "$root" "$out" "${args[@]}"
+            env -0 | LC_ALL=C grep -zvE '^(_|SHLVL|OLDPWD|S10_WORKSPACE_(CPU_ORDER|SPEEDS|RR_PRIORITY))=' |
+                LC_ALL=C sort -z
+        } | sha256sum
+    )
+fi
+reuse_config=false
+if [[ -n $configure_key && -f $configure_stamp && -f $out/build/build.ninja &&
+      -f $out/build/CMakeCache.txt && -f $out/gamepad-build/build.ninja &&
+      "$(<"$configure_stamp")" == "$configure_key" ]]; then
+    reuse_config=true
+fi
+
 worker=
 early_worker=
-unset S10_WORKSPACE_INSTALL_GATE
-if [[ ! -f $out/build/build.ninja ]]; then
-    cmake "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" -P "$root/tools/s10-workspace/prepare-install.cmake"
+probe_worker=
+unset S10_WORKSPACE_INSTALL_GATE S10_WORKSPACE_PROBE
+if [[ ! -f $out/build/build.ninja || $reuse_config == true ]]; then
     S10_WORKSPACE_INSTALL_GATE=$(mktemp -d "$out/.s10-install.XXXXXXXX")
     export S10_WORKSPACE_INSTALL_GATE
     exec 8>"$S10_WORKSPACE_INSTALL_GATE/lock"
@@ -287,29 +309,55 @@ if [[ ! -f $out/build/build.ninja ]]; then
     finish() {
         local status=$?
         flock -u 8
+        if [[ -n $probe_worker ]]; then wait "$probe_worker" || true; fi
         if [[ -n $early_worker ]]; then wait "$early_worker" || true; fi
         if [[ -n $worker ]]; then wait "$worker" || true; fi
-        rm -f -- "$S10_WORKSPACE_INSTALL_GATE"/{ready,complete,lock}
+        rm -f -- "$S10_WORKSPACE_INSTALL_GATE"/{ready,complete,lock,finder,finder.tmp,finder.*.cmake,finder.*.tmp}
         rmdir -- "$S10_WORKSPACE_INSTALL_GATE"
         return "$status"
     }
     trap finish EXIT
+    # The fourth core can probe the native dependencies while CMake checks
+    # the compilers. A delayed or failed probe must not block configuration.
+    if [[ -n $configure_key && ! -e $out/build/CMakeCache.txt && $ROS_DISTRO == jazzy &&
+          -z ${CC:-}${CXX:-}${VIRTUAL_ENV:-}${CONDA_PREFIX:-} ]] && command -v timeout >/dev/null; then
+        export S10_WORKSPACE_PROBE="$S10_WORKSPACE_INSTALL_GATE/finder"
+        (exec 8>&-; exec timeout -k 1s 2s taskset -c "$probe_cpu" cmake "-Ddest=$S10_WORKSPACE_PROBE" \
+            -P "$root/tools/s10-workspace/discover.cmake" >"$out/discover.log" 2>&1) &
+        probe_worker=$!
+    fi
+    cmake "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" -P "$root/tools/s10-workspace/prepare-install.cmake"
     # Preparing the colcon wrappers needs neither the gamepad archive nor the
     # generated headers. The gate above still blocks installation until success.
-    (exec 8>&-; run_gamepad) &
-    early_worker=$!
+    if [[ $reuse_config == false ]]; then
+        (exec 8>&-; run_gamepad) &
+        early_worker=$!
+    fi
     (exec 8>&-; run_colcon taskset -c "$install_cpu") &
+    worker=$!
 else
     run_gamepad &
+    worker=$!
 fi
-worker=$!
 status=0
-# The isolated cores do not balance processes. The serial configure goes to
-# the fastest sampled core, with the early build and installer on separate cores.
-env S10_PARENT_BIG4_MASK=4-7 taskset -c "$configure_cpu" cmake -S "$root/tools/s10-workspace" \
-    -B "$out/build" -G Ninja "${args[@]}" "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" || status=$?
-if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
+if [[ $reuse_config == true ]]; then
+    # Prepare the installer concurrently. Its lock is only released after
+    # a successful build or an abort, just as on the initial build.
+    # Refresh the manifest (including CONFIGURE_DEPENDS) before assigning CPU
+    # costs. The graph still checks and builds the gamepad and gain publisher.
+    env S10_PARENT_BIG4_MASK=4-7 taskset -c "$configure_cpu" "$ninja" -C "$out/build" -j4 build.ninja
+else
+    rm -f -- "$configure_stamp"
+    env S10_PARENT_BIG4_MASK=4-7 taskset -c "$configure_cpu" cmake -S "$root/tools/s10-workspace" \
+        -B "$out/build" -G Ninja "${args[@]}" "-DSDK_SOURCE=$root" "-DSDK_OUTPUT=$out" || status=$?
+fi
+if [[ -n $early_worker ]]; then
     if (( status )); then exit "$status"; fi
+    if [[ -n $probe_worker ]]; then
+        wait "$probe_worker" || true
+        probe_worker=
+        unset S10_WORKSPACE_PROBE
+    fi
     wait "$early_worker" || { cat "$out/early.log" >&2; exit 1; }
     early_worker=
     # The installer sleeps on the kernel lock before the four compile jobs start.
@@ -322,13 +370,19 @@ if [[ -n ${S10_WORKSPACE_INSTALL_GATE:-} ]]; then
         fi
         sleep 0.02
     done
-else
+elif [[ $reuse_config == false ]]; then
     wait "$worker" || { cat "$out/early.log" >&2; exit 1; }
     if (( status )); then exit "$status"; fi
 fi
+
+if [[ $reuse_config == false && -n $configure_key ]]; then
+    printf '%s\n' "$configure_key" >"$configure_stamp"
+fi
 plan_start=$EPOCHREALTIME
 task_times=${S10_TASK_TIMES_FILE:-$root/build/s10-task-times.tsv}
-mkdir -p -- "$(dirname -- "$task_times")"
+if [[ -n ${S10_TASK_TIMES_FILE:-} || ! -d $root/build ]]; then
+    mkdir -p -- "$(dirname -- "$task_times")"
+fi
 export S10_WORKSPACE_CPU_TIMES
 S10_WORKSPACE_CPU_TIMES=$(mktemp -d "$out/build/.s10-task-times.XXXXXXXX")
 taskset -c "$configure_cpu" perl "$root/tools/s10-workspace/cold-costs.pl" "$out/build/build.ninja" "$task_times"

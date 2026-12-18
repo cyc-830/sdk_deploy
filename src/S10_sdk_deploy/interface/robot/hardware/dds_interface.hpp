@@ -15,7 +15,6 @@
 #include "common_types.h"
 #include "robot_interface.h"
 #include "basic_function.hpp"
-#include <rclcpp/executors.hpp>
 #include <rclcpp/node.hpp>
 #include <functional>
 #include "dds_types.h"
@@ -68,45 +67,7 @@ protected:
         return res;
     }
 
-    void ResetPositionOffset() {
-        memset(data_updated_, 0, dof_num_ * sizeof(bool));
-        this->SetJointCommand(MatXf::Zero(dof_num_, 5));
-        usleep(100 * 1000);
-        VecXf last_joint_pos = this->GetJointPosition();
-        VecXf current_joint_pos = this->GetJointPosition();
-        int cnt = 0;
-        while (!IsDataUpdatedFinished()) {
-            ++cnt;
-            this->RefreshRobotData();
-            rclcpp::spin_some(this->get_node());
-            current_joint_pos = this->GetJointPosition();
-
-            for (int i = 0; i < dof_num_; ++i) {
-                if (!data_updated_[i] && current_joint_pos(i) != last_joint_pos(i)) {
-                    data_updated_[i] = true;
-                }
-            }
-            last_joint_pos = current_joint_pos;
-            usleep(1000);
-            if (cnt == 10000) {
-                std::cout << data_updated_ << std::endl;
-                std::cout << "joint data update is not finished\n";
-            }
-        }
-        for (int i = 1; i < dof_num_; i += 4) {
-            if (current_joint_pos(i) < -210. / 180. * M_PI) {
-                pos_offset_[i] = pos_offset_[i] + 360.;
-                std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
-            } else if (current_joint_pos(i) > 90. / 180. * M_PI) {
-                pos_offset_[i] = pos_offset_[i] - 360.;
-                std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
-            }
-        }
-        for (int i = 0; i < dof_num_; ++i) {
-            joint_config_[i].dir = joint_dir_[i];
-            joint_config_[i].offset = Deg2Rad(pos_offset_[i]);
-        }
-    }
+    void ResetPositionOffset();
 
 public:
     int run_cnt_ = 0;

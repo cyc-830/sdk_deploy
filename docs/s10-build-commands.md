@@ -17,6 +17,8 @@ taskset -c 4,5,6,7 colcon build --packages-up-to s10_sdk_deploy --cmake-args -DB
 
 使用系统 GNU Make，由 colcon 选择四个并行任务。ARM Jazzy 的 `drdds` 使用原生 ROSIDL 生成器。在 CPU 4–7 为隔离大核的 RK3588 上，GNU Make 的生成文件时间戳更新由系统 `touch` 完成。产物位于仓库根目录的 `install/`。
 
+在四个隔离大核上，Make 可以同时编译主程序、控制代码和手柄库。原生 Jazzy 构建检测到随库的 jemalloc、系统可用内存至少 6 GiB 且未指定其他编译器内存配置时，S10 会沿用联合构建的 GCC 内存参数。应用保持 `-O3`。如需使用系统默认分配器，在 `--cmake-args` 后加 `-DS10_CC1PLUS_JEMALLOC=`。
+
 ### 联合 Ninja
 
 ```bash
@@ -36,7 +38,19 @@ CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=4 taskset -c 4,5,6,7 colcon bui
 
 两包依次构建，使用原生 ROSIDL、Ninja 和 LLD。产物位于仓库根目录的 `install/`。
 
-## 同一份源码实测
+## 四大核分组复测
+
+RK3588、ROS 2 Jazzy、GCC 13.3，固定 CPU 4–7 和四个作业，应用使用 `-O3`。下表为各入口一次独立全量的实际耗时，包含工具解包、配置、编译、链接和安装。测试关闭 ccache，保留系统页缓存。普通 Make 计时加上 `--event-handlers desktop_notification-`，排除桌面通知等待。
+
+| 入口 | 上一轮 | 当前分组 |
+|---|---:|---:|
+| 普通 colcon + GNU Make | 36.972 秒 | 35.736 秒 |
+| 标准 colcon + Ninja | 34.744 秒 | 34.256 秒 |
+| 联合 Ninja，默认实时调度 | 30.354 秒 | 28.863 秒 |
+
+控制组负责硬件和节点初始化，主程序无需包含具体 DDS 类。标准 Ninja 让主程序和三个控制对象同时开始编译。按联合构建实际参数统计，四个主要编译单元和独立增益对象的预处理非空行从 580708 降至 547728。旧分组耗时表会自动失效。
+
+## 历史版本实测
 
 106（RK3588）实测。三次构建开跑前 CPU 4–7 占用均为 0%，全量从空目录计至两个包安装完成，包含随库工具首次解包的时间。
 

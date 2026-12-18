@@ -1,31 +1,27 @@
 
 #pragma once
 
+#include "command_types.h"
 #include <Eigen/Dense>
+#include <string>
 #include <iostream>
 #include <iomanip>
 #include <vector>
-#include <deque>
 #include <map>
 #include <cmath>
 #include <memory>
 #include <thread>
 #include <algorithm>
-#include <sstream>
-#include <fstream>
 #include <sys/timerfd.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <stdint.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <fcntl.h>
 #include <stdio.h>
-#include <csignal>
-#include <pthread.h>
 
 
 namespace types {
@@ -83,17 +79,6 @@ struct RobotAction {
         res.col(4) = tau_ff;
         return res;
     }
-};
-
-
-struct UserCommand {
-    double time_stamp;
-        uint8_t safe_control_mode; //0 normal, 1 stand, 2 sit, 3 joint damping
-    uint8_t target_mode;
-    float forward_vel_scale = 0;
-    float side_vel_scale = 0;
-    float turnning_vel_scale = 0;
-    float reserved_scale;
 };
 
 enum FromType {

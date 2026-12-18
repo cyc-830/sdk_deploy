@@ -1,4 +1,6 @@
 #include "s10_interface.hpp"
+#include "s10_sensors.hpp"
+#include <rclcpp/executors.hpp>
 
 DdsInterface::DdsInterface(const std::string &robot_name, const int &dof_num) : RobotInterface(robot_name, dof_num) {
     std::cout << robot_name << " is using Ecan Hardware Interface" << std::endl;
@@ -54,3 +56,101 @@ S10Interface::S10Interface(const std::string &robot_name) : DdsInterface(robot_n
 }
 
 S10Interface::~S10Interface() = default;
+
+void DdsInterface::ResetPositionOffset() {
+    memset(data_updated_, 0, dof_num_ * sizeof(bool));
+    this->SetJointCommand(MatXf::Zero(dof_num_, 5));
+    usleep(100 * 1000);
+    VecXf last_joint_pos = this->GetJointPosition();
+    VecXf current_joint_pos = this->GetJointPosition();
+    int cnt = 0;
+    while (!IsDataUpdatedFinished()) {
+        ++cnt;
+        this->RefreshRobotData();
+        rclcpp::spin_some(this->get_node());
+        current_joint_pos = this->GetJointPosition();
+
+        for (int i = 0; i < dof_num_; ++i) {
+            if (!data_updated_[i] && current_joint_pos(i) != last_joint_pos(i)) {
+                data_updated_[i] = true;
+            }
+        }
+        last_joint_pos = current_joint_pos;
+        usleep(1000);
+        if (cnt == 10000) {
+            std::cout << data_updated_ << std::endl;
+            std::cout << "joint data update is not finished\n";
+        }
+    }
+    for (int i = 1; i < dof_num_; i += 4) {
+        if (current_joint_pos(i) < -210. / 180. * M_PI) {
+            pos_offset_[i] = pos_offset_[i] + 360.;
+            std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
+        } else if (current_joint_pos(i) > 90. / 180. * M_PI) {
+            pos_offset_[i] = pos_offset_[i] - 360.;
+            std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
+        }
+    }
+    for (int i = 0; i < dof_num_; ++i) {
+        joint_config_[i].dir = joint_dir_[i];
+        joint_config_[i].offset = Deg2Rad(pos_offset_[i]);
+    }
+}
+
+void S10Interface::ResetPositionOffset() {
+    memset(data_updated_, 0, dof_num_ * sizeof(bool));
+    this->SetJointCommand(MatXf::Zero(dof_num_, 5));
+
+    VecXf last_joint_pos = this->GetJointPosition();
+    VecXf current_joint_pos = this->GetJointPosition();
+    int cnt = 0;
+    while (!IsDataUpdatedFinished()) {
+        ++cnt;
+        usleep(1000);
+
+        rclcpp::spin_some(this->get_node());
+        current_joint_pos = this->GetJointPosition();
+        for (int i = 0; i < dof_num_; ++i) {
+            if (!data_updated_[i] && current_joint_pos(i) != last_joint_pos(i) &&
+                !std::isnan(current_joint_pos(i))) {
+                data_updated_[i] = true;
+                std::cout << "joint " << i << " data updated at " << cnt << " cnt!" << std::endl;
+            }
+        }
+        last_joint_pos = current_joint_pos;
+
+        if (cnt > 10000) {
+            for (int i = 0; i < dof_num_; ++i) {
+                std::cout << i << " :" << data_updated_[i] << std::endl;
+            }
+            std::cout << "joint data update is not finished\n";
+        }
+    }
+    for (int i = 1; i < dof_num_; i += 4) {
+        if (current_joint_pos(i) < -140. / 180. * M_PI) {
+            pos_offset_[i] = pos_offset_[i] + 360.;
+            std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
+        } else if (current_joint_pos(i) > 140. / 180. * M_PI) {
+            pos_offset_[i] = pos_offset_[i] - 360.;
+            std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
+        }
+    }
+    for (int i = 2; i < dof_num_; i += 4) {
+        if (current_joint_pos(i) < -164. / 180. * M_PI) {
+            pos_offset_[i] = pos_offset_[i] + 360.;
+            std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
+        } else if (current_joint_pos(i) > 164. / 180. * M_PI) {
+            pos_offset_[i] = pos_offset_[i] - 360.;
+            std::cout << "joint " << i << " offset is changed to " << pos_offset_[i] << "\n";
+        }
+    }
+    for (int i = 0; i < dof_num_; ++i) {
+        joint_config_[i].dir = joint_dir_[i];
+        joint_config_[i].offset = Deg2Rad(pos_offset_[i]);
+    }
+}
+
+void DdsInterface::SubscribeSensors() {
+    s10_detail::SensorSubscriptions sensors{imu_data_sub_, health_data_sub_};
+    sensors.start(node_, this, &DdsInterface::HandlerIMU, &DdsInterface::HandlerHealth);
+}

@@ -9,6 +9,19 @@ if(NOT CMAKE_CROSSCOMPILING AND "$ENV{ROS_DISTRO}" STREQUAL "jazzy"
    AND NOT CMAKE_FIND_PACKAGE_PREFER_CONFIG AND NOT CMAKE_MODULE_PATH)
   # Start with the native ABI used by the message bindings. Leave custom
   # package finders and cross toolchains in control of their own probes.
+  # Let the same CMake finder validate its own signatures and create the
+  # imported targets. Ignore late results, other ABIs and existing caches.
+  if(DEFINED ENV{S10_WORKSPACE_PROBE} AND EXISTS "$ENV{S10_WORKSPACE_PROBE}" AND NOT DEFINED _Python3_EXECUTABLE
+     AND CMAKE_LIBRARY_ARCHITECTURE STREQUAL "aarch64-linux-gnu" AND CMAKE_SIZEOF_VOID_P EQUAL 8
+     AND CMAKE_SHARED_LIBRARY_SUFFIX STREQUAL ".so" AND CMAKE_VERSION MATCHES "^3[.]28[.]")
+    file(STRINGS "$ENV{S10_WORKSPACE_PROBE}" _s10_results)
+    foreach(_entry IN LISTS _s10_results)
+      if(_entry MATCHES "^(_Python3_[A-Z_]+)=(.+)$")
+        set("${CMAKE_MATCH_1}" "${CMAKE_MATCH_2}" CACHE INTERNAL "")
+      endif()
+    endforeach()
+    set(_s10_probe_interpreter "${_Python3_EXECUTABLE}")
+  endif()
   find_package(Python3 QUIET MODULE COMPONENTS Interpreter Development.Module)
   if(Python3_FOUND)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_LIST_DIR}/modules")
@@ -26,6 +39,10 @@ file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/package-environment.cmake" CO
 include("${CMAKE_CURRENT_BINARY_DIR}/package-environment.cmake")
 function(add_workspace_package source_dir package)
   set(CMAKE_INSTALL_PREFIX "${SDK_OUTPUT}/install/${package}")
+  if(Python3_FOUND AND DEFINED _s10_probe_interpreter AND Python3_EXECUTABLE STREQUAL _s10_probe_interpreter
+     AND NOT DEFINED CMAKE_PROJECT_${package}_INCLUDE)
+    set(CMAKE_PROJECT_${package}_INCLUDE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/load-manifest.cmake")
+  endif()
   add_subdirectory("${SDK_SOURCE}/src/${source_dir}" "${SDK_OUTPUT}/build/${package}")
 endfunction()
 include("${CMAKE_CURRENT_LIST_DIR}/prepare-install.cmake")

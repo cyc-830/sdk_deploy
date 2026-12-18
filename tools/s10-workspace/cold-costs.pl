@@ -32,7 +32,8 @@ close $manifest or die "$path: $!";
 
 # Bump the profile when the composition of the long jobs changes without
 # renaming the objects. Don't reuse older wall times as compiler CPU times.
-my @profile = ('s10-control-v1', $graph =~ /^  (?:FLAGS|DEFINES) = (.*)$/mg);
+my $shared_metrics = $graph =~ m{^build (?:\S*/)?s10_control\.dir/Unity/unity_sensors_cxx\.cxx\.o:}m;
+my @profile = ($shared_metrics ? 's10-control-v5' : 's10-control-v4', $graph =~ /^  (?:FLAGS|DEFINES) = (.*)$/mg);
 s{ -wrapper \S*/s10-cc1plus-allocator,(?:\S*/)?}{ -wrapper } for @profile;
 if (open my $cache, '<', "$build_dir/CMakeCache.txt") {
     while (<$cache>) {
@@ -122,15 +123,19 @@ $graph =~ s/^pool s10_adaptive_fast\n  depth = 3\n\n//m;
 $graph =~ s/^  (?:cold_cost_ms = .+|pool = s10_adaptive_fast)\n//mg;
 my @blocks = split /(?=^build )/m, $graph;
 # Cold CPU milliseconds on RK3588 with GCC 13.3 and typed rclcpp subscriptions.
-# The SDK entry and three typed DDS implementation files run in parallel.
+# Hardware, node setup and key feedback share one group. The entry no longer builds the concrete ROS types.
 my %application_ms = (
-    'main.cpp.o'                     => 24850,
-    'unity_control_cxx.cxx.o'        => 21450,
-    's10_sensors.cpp.o'              => 23350,
-    'dds_command.cpp.o'              => 22250,
+    'main.cpp.o'                     => 20800,
+    'unity_control_cxx.cxx.o'        => $shared_metrics ? 21150 : 22250,
+    'unity_sensors_cxx.cxx.o'        => 20100,
+    # Fallback for non-grouped builds.
+    's10_sensors.cpp.o'              => 20450,
+    'dds_command.cpp.o'              => $shared_metrics ? 18750 : 20350,
     's10_policy_gains.cpp.o'         => 110,
-    's10_hardware.cpp.o'             => 22000,
-    's10_control_parameters.cpp.o'   => 3150,
+    's10_hardware.cpp.o'             => 19900,
+    'dds_key_callback.cpp.o'         => 6700,
+    'qw_connections.cpp.o'           => 7650,
+    's10_control_parameters.cpp.o'   => 3250,
 );
 # Per-backend defaults for Jazzy Unity builds; other graphs use the rule cost.
 my %rosidl_ms = (
@@ -144,11 +149,13 @@ my %rosidl_ms = (
 );
 # Driver and assembly CPU ms from a cold full build of this profile.
 my %tail_ms = (
-    's10_hardware.cpp.o'             => 275,
-    'unity_control_cxx.cxx.o'        => 280,
-    'main.cpp.o'                     => 220,
-    's10_sensors.cpp.o'              => 330,
-    'dds_command.cpp.o'              => 325,
+    's10_hardware.cpp.o'             => 250,
+    'dds_key_callback.cpp.o'         => 15,
+    'unity_control_cxx.cxx.o'        => $shared_metrics ? 280 : 290,
+    'main.cpp.o'                     => 230,
+    'unity_sensors_cxx.cxx.o'        => 350,
+    's10_sensors.cpp.o'              => 350,
+    'dds_command.cpp.o'              => $shared_metrics ? 330 : 350,
 );
 my %long;
 for my $block (@blocks) {

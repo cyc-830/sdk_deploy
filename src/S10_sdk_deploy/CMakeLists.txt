@@ -88,19 +88,23 @@ target_include_directories(s10_robot_interface INTERFACE
   "${THIRD_PARTY}/eigen")
 target_link_libraries(s10_robot_interface INTERFACE rclcpp::rclcpp)
 
-file(GLOB_RECURSE STATE_MACHINE_SRC "state_machine/*.c*")
+if(DEFINED SDK_OUTPUT AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.12)
+  file(GLOB_RECURSE STATE_MACHINE_SRC CONFIGURE_DEPENDS "state_machine/*.c*")
+else()
+  file(GLOB_RECURSE STATE_MACHINE_SRC "state_machine/*.c*")
+endif()
 
 set(s10_parameters "${CMAKE_CURRENT_SOURCE_DIR}/state_machine/parameters/s10_control_parameters.cpp")
-list(REMOVE_ITEM STATE_MACHINE_SRC "${s10_parameters}")
+set(s10_connections "${CMAKE_CURRENT_SOURCE_DIR}/state_machine/quadruped_wheel/qw_connections.cpp")
+list(REMOVE_ITEM STATE_MACHINE_SRC "${s10_parameters}" "${s10_connections}")
 set(s10_control_sources
+  "${s10_connections}"
   "${s10_parameters}"
   interface/robot/hardware/s10_hardware.cpp
   interface/robot/hardware/s10_sensors.cpp
   interface/dds_command.cpp
+  interface/dds_key_callback.cpp
 )
-# Keep a reusable target for downstream clients. Make waits for all linked
-# libraries before compiling the first application source, so for Make only
-# compile these sources in the same target as main.cpp.
 add_library(s10_control STATIC EXCLUDE_FROM_ALL ${s10_control_sources})
 ament_target_dependencies(s10_control rclcpp std_msgs drdds)
 target_link_libraries(s10_control s10_robot_interface)
@@ -108,8 +112,23 @@ target_include_directories(s10_control PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include/utils"
   "${CMAKE_CURRENT_SOURCE_DIR}/interface/user_command")
 
+# The entry needs the gain declaration, not the executable that publishes it.
+# Build it alongside the three control objects. In a combined workspace the
+# generated headers and the entry are already ordered by the workspace graph.
+if(_s10_slots AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
+   AND (CMAKE_GENERATOR STREQUAL "Unix Makefiles" OR
+        (CMAKE_GENERATOR STREQUAL "Ninja" AND CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)))
+  add_library(s10_entry OBJECT main.cpp)
+  foreach(prop IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES)
+    set_property(TARGET s10_entry PROPERTY ${prop} "$<TARGET_PROPERTY:rl_deploy,${prop}>")
+  endforeach()
+  set(s10_entry_source "$<TARGET_OBJECTS:s10_entry>")
+else()
+  set(s10_entry_source main.cpp)
+endif()
+
 add_executable(rl_deploy
-  main.cpp
+  "${s10_entry_source}"
   ${STATE_MACHINE_SRC}
   run_policy/s10_policy_gains.cpp
 )
@@ -118,7 +137,7 @@ add_executable(rl_deploy
 # definition out of the translation unit that reads it, even with global Unity.
 set_source_files_properties(run_policy/s10_policy_gains.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
-if(CMAKE_GENERATOR STREQUAL "Unix Makefiles")
+if(CMAKE_GENERATOR STREQUAL "Unix Makefiles" AND NOT TARGET s10_entry)
   target_sources(rl_deploy PRIVATE ${s10_control_sources})
   set(s10_control_target rl_deploy)
 else()
@@ -128,11 +147,24 @@ endif()
 
 if(_s10_slots AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.18
    AND NOT DEFINED CMAKE_UNITY_BUILD)
-  # Share Eigen parsing between hardware and control parameters. The command
-  # and sensor subscriptions retain independent compiler jobs.
+  # Hardware, node setup and command feedback use the same ROS and Eigen headers.
+  # Subscription registration stays independent of the feedback implementation.
   set_target_properties(${s10_control_target} PROPERTIES UNITY_BUILD ON UNITY_BUILD_MODE GROUP)
   set_source_files_properties(interface/robot/hardware/s10_hardware.cpp "${s10_parameters}"
+    interface/dds_key_callback.cpp "${s10_connections}"
     PROPERTIES UNITY_GROUP control)
+
+  # Instantiate the public ROS statistics factory once, alongside the sensors.
+  # Keep the declaration private to these objects. Standalone source builds
+  # and other rclcpp versions keep normal implicit instantiation.
+  if(rclcpp_VERSION VERSION_GREATER_EQUAL 28 AND rclcpp_VERSION VERSION_LESS 29
+     AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND s10_control_target STREQUAL "s10_control")
+    target_sources(s10_control PRIVATE interface/metrics_factory.cpp)
+    target_compile_options(s10_control PRIVATE
+      "SHELL:-include \"${CMAKE_CURRENT_SOURCE_DIR}/interface/metrics_factory.hpp\"")
+    set_source_files_properties(interface/robot/hardware/s10_sensors.cpp interface/metrics_factory.cpp
+      PROPERTIES UNITY_GROUP sensors)
+  endif()
 endif()
 
 add_library(onnxruntime SHARED IMPORTED)
